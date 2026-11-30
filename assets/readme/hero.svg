@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="400" viewBox="0 0 1200 400" role="img" aria-labelledby="title desc">
   <title id="title">Satchel：零碎小需求，装进菜单栏</title>
-  <desc id="desc">左侧是 Satchel 的名称、一句话说明和三项功能；右侧是 macOS 菜单栏上的 Satchel 图标和下方展开的面板，列出三个仓库：落后 3 个提交可拉取、领先 2 个提交可推送、已同步，每个仓库前有一枚对应状态的圆形徽标。</desc>
+  <desc id="desc">左侧是 Satchel 的名称、一句话说明和三项功能；右侧是 macOS 菜单栏上的 Satchel 图标和下方展开的面板只列出仓库名，右侧用符号加数字标出状态：api-server 落后 3 个提交，notes 有 4 处改动且落后 2 个提交，ledger 有 20 处改动且领先 1 个提交，另有 4 个已同步的仓库折叠成一行。</desc>
 
   <defs>
     <clipPath id="canvas">
@@ -28,37 +28,37 @@
       <path d="M884 34 V22 M884 22 L876 13 M884 22 L892 13"/>
       <path d="M872 17 L876 13 L880 17 M888 17 L892 13 L896 17"/>
     </g>
-    <circle cx="898" cy="11" r="4" fill="#D93D42"/>
+    <circle cx="898" cy="11" r="4" fill="#B85A55"/>
     <text x="938" y="29" font-size="18" fill="#3A3A3C">周一 10:24</text>
   </g>
 
   <g id="panel" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif">
     <rect x="720" y="60" width="420" height="310" rx="20" fill="#FFFFFF" stroke="#E2E2E6"/>
     <text x="748" y="100" font-size="18" font-weight="600" fill="#8E8E93">仓库</text>
-    <text x="1112" y="100" text-anchor="end" font-size="18" fill="#8E8E93">↻ 获取</text>
 
-    <!-- 落后：红色徽标 + 向下箭头 -->
-    <g transform="translate(748 120)">
-      <circle cx="16" cy="36" r="16" fill="#D93D42" fill-opacity="0.14"/>
-      <path d="M16 28 V44 M10 38 L16 44 L22 38" fill="none" stroke="#D93D42" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-      <text x="46" y="31" font-size="21" fill="#1D1D1F">api-server</text>
-      <text x="46" y="57" font-size="18" fill="#8E8E93">落后 3 个提交</text>
-      <text x="364" y="43" text-anchor="end" font-size="18" fill="#6E6E73">↓ 拉取</text>
+    <!-- 每行只有仓库名；右侧是“符号 + 数字”：圆点 = 未提交改动，↓ = 落后（砖红），↑ = 领先 -->
+    <g font-size="21" fill="#1D1D1F">
+      <text x="748" y="152">api-server</text>
+      <text x="748" y="206">notes</text>
+      <text x="748" y="260">ledger</text>
     </g>
-    <!-- 领先：琥珀色徽标 + 向上箭头 -->
-    <g transform="translate(748 200)">
-      <circle cx="16" cy="36" r="16" fill="#D18A00" fill-opacity="0.14"/>
-      <path d="M16 44 V28 M10 34 L16 28 L22 34" fill="none" stroke="#D18A00" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-      <text x="46" y="31" font-size="21" fill="#1D1D1F">design-tokens</text>
-      <text x="46" y="57" font-size="18" fill="#8E8E93">领先 2 个提交</text>
-      <text x="364" y="43" text-anchor="end" font-size="18" fill="#6E6E73">↑ 推送</text>
+    <g font-size="20" fill="#8E8E93" text-anchor="end">
+      <text x="1112" y="152">3</text>
+      <text x="1112" y="206">2</text>
+      <text x="1048" y="206">4</text>
+      <text x="1112" y="260">1</text>
+      <text x="1048" y="260">20</text>
     </g>
-    <!-- 已同步：绿色徽标 + 对勾 -->
-    <g transform="translate(748 280)">
-      <circle cx="16" cy="36" r="16" fill="#2F9E5B" fill-opacity="0.14"/>
-      <path d="M9 36 L14 41 L23 31" fill="none" stroke="#2F9E5B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-      <text x="46" y="31" font-size="21" fill="#1D1D1F">dotfiles</text>
-      <text x="46" y="57" font-size="18" fill="#8E8E93">已同步</text>
+    <g fill="none" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M1088 136 V152 M1082 146 L1088 152 L1094 146" stroke="#B85A55"/>
+      <path d="M1088 190 V206 M1082 200 L1088 206 L1094 200" stroke="#B85A55"/>
+      <path d="M1088 260 V244 M1082 250 L1088 244 L1094 250" stroke="#8E8E93"/>
     </g>
+    <circle cx="1024" cy="199" r="4" fill="#8E8E93"/>
+    <circle cx="1012" cy="253" r="4" fill="#8E8E93"/>
+
+    <path d="M748 290 H1112" stroke="#EDEDF0"/>
+    <text x="748" y="332" font-size="21" fill="#8E8E93">已同步 <tspan fill="#C7C7CC">4</tspan></text>
+    <path d="M1104 318 L1110 325 L1104 332" fill="none" stroke="#C7C7CC" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
 </svg>
