@@ -19,7 +19,11 @@ enum GitClient {
     ]
 
     static func status(of repo: URL) async -> Result<RepoStatus, GitError> {
-        let result = await run(["status", "--porcelain=v2", "--branch", "--untracked-files=normal"], in: repo, timeout: 30)
+        let result = await run(
+            ["-c", "core.quotepath=false", "status", "--porcelain=v2", "--branch", "--untracked-files=normal"],
+            in: repo,
+            timeout: 30
+        )
         guard result.succeeded else { return .failure(GitError(result.errorSummary)) }
         return .success(RepoStatus(porcelainV2: result.stdout))
     }
@@ -35,6 +39,13 @@ enum GitClient {
 
     static func push(_ repo: URL) async -> Result<Void, GitError> {
         await perform(["push", "--quiet"], in: repo)
+    }
+
+    /// 暂存全部改动（遵守 .gitignore）并提交。仓库自带的 hook 照常运行。
+    static func commitAll(_ repo: URL, message: String) async -> Result<Void, GitError> {
+        let added = await run(["add", "--all"], in: repo, timeout: 60)
+        guard added.succeeded else { return .failure(GitError(added.errorSummary)) }
+        return await perform(["commit", "--quiet", "--message", message], in: repo)
     }
 
     /// 最近一次 fetch 的时间：取 FETCH_HEAD 的修改时间（worktree 等 .git 为文件的仓库取不到）。

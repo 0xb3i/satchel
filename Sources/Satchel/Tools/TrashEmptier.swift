@@ -2,6 +2,7 @@ import AppKit
 
 /// 让访达清空废纸篓（含外接磁盘上的废纸篓）。
 /// 直接删 ~/.Trash 需要完全磁盘访问权限，交给访达只需一次“自动化”授权。
+/// 清空音效由访达自己播放（跟随系统“播放用户界面音效”设置），这里不再重复播放。
 @MainActor
 final class TrashEmptier {
     private static let script = """
@@ -11,11 +12,6 @@ final class TrashEmptier {
         return itemCount
     end tell
     """
-
-    private static let sound = NSSound(
-        contentsOfFile: "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/finder/empty trash.aif",
-        byReference: true
-    )
 
     private let preferences: Preferences
     private var isRunning = false
@@ -58,17 +54,15 @@ final class TrashEmptier {
                 showAutomationHelp()
             } else {
                 NSLog("Satchel: 清空废纸篓失败 \(result.stderr)")
-                HUD.shared.show(symbol: "exclamationmark.triangle", text: "清空失败")
+                HUD.shared.show(symbol: "exclamationmark.triangle", title: "清空废纸篓失败", subtitle: "访达没有完成操作，可稍后重试")
             }
             return
         }
         let count = Int(result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
         if count == 0 {
-            HUD.shared.show(symbol: "trash", text: "废纸篓已经是空的")
+            HUD.shared.show(symbol: "trash", title: "废纸篓已经是空的")
         } else {
-            Self.sound?.stop()
-            Self.sound?.play()
-            HUD.shared.show(symbol: "trash", text: "已清空废纸篓")
+            HUD.shared.show(symbol: "trash", title: "已清空废纸篓", subtitle: "\(count) 个项目已永久删除")
         }
     }
 

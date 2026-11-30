@@ -11,14 +11,25 @@ struct RepoStatus: Equatable, Sendable {
     var changes = 0
     /// 配置了上游，但远端分支已经不存在（没有 branch.ab 行）。
     var upstreamGone = false
+    /// 有改动的文件路径（相对仓库根目录），用来生成默认提交说明。
+    var changedPaths: [String] = []
 
-    init(branch: String? = nil, upstream: String? = nil, ahead: Int = 0, behind: Int = 0, changes: Int = 0, upstreamGone: Bool = false) {
+    init(
+        branch: String? = nil,
+        upstream: String? = nil,
+        ahead: Int = 0,
+        behind: Int = 0,
+        changes: Int = 0,
+        upstreamGone: Bool = false,
+        changedPaths: [String] = []
+    ) {
         self.branch = branch
         self.upstream = upstream
         self.ahead = ahead
         self.behind = behind
         self.changes = changes
         self.upstreamGone = upstreamGone
+        self.changedPaths = changedPaths
     }
 
     init(porcelainV2 output: String) {
@@ -38,16 +49,55 @@ struct RepoStatus: Equatable, Sendable {
                 }
             } else if !line.hasPrefix("#") {
                 changes += 1
+                if let path = Self.path(fromEntry: line), !path.isEmpty {
+                    changedPaths.append(path)
+                }
             }
         }
         upstreamGone = upstream != nil && !sawAheadBehind
     }
+
+    var isDefaultBranch: Bool {
+        guard let branch else { return true }
+        return branch == "main" || branch == "master"
+    }
+
+    var isDiverged: Bool {
+        upstream != nil && !upstreamGone && ahead > 0 && behind > 0
+    }
+
+    /// 默认提交说明：1 个文件“更新 a”，2 个“更新 a 和 b”，更多“更新 a 等 N 个文件”；只取文件名。
+    var defaultCommitMessage: String {
+        let names = changedPaths.map { ($0 as NSString).lastPathComponent }
+        switch names.count {
+        case 0: return "更新"
+        case 1: return changes > 1 ? "更新 \(names[0]) 等 \(changes) 个文件" : "更新 \(names[0])"
+        case 2: return changes > 2 ? "更新 \(names[0]) 等 \(changes) 个文件" : "更新 \(names[0]) 和 \(names[1])"
+        default: return "更新 \(names[0]) 等 \(max(changes, names.count)) 个文件"
+        }
+    }
+
+    /// 从一条改动记录里取出路径：普通改动前有 8 个字段，重命名 9 个（路径后跟制表符和原路径），冲突 10 个，未跟踪是 “? 路径”。
+    private static func path(fromEntry line: Substring) -> String? {
+        let fieldsBeforePath: Int
+        switch line.first {
+        case "1": fieldsBeforePath = 8
+        case "2": fieldsBeforePath = 9
+        case "u": fieldsBeforePath = 10
+        case "?", "!": fieldsBeforePath = 1
+        default: return nil
+        }
+        let parts = line.split(separator: " ", maxSplits: fieldsBeforePath, omittingEmptySubsequences: false)
+        guard parts.count == fieldsBeforePath + 1 else { return nil }
+        return String(parts[fieldsBeforePath].split(separator: "\t").first ?? "")
+    }
 }
 
-/// 状态灯：红 = 远端有新提交或出错，黄 = 本地有没推上去的东西，绿 = 完全同步，灰 = 没有可比较的远端。
+/// 状态灯：红 = 远端有新提交或出错，黄 = 有未推送的提交或远端分支已删，灰(dirty) = 仅本地有未提交改动，绿 = 完全同步，无(gray) = 无可比较远端。
 enum StatusLight: Int, Comparable {
     case gray
     case green
+    case dirty
     case yellow
     case red
 
@@ -59,6 +109,7 @@ enum RepoActivity: Equatable {
     case fetching
     case pulling
     case pushing
+    case committing
 
     var title: String {
         switch self {
@@ -66,6 +117,7 @@ enum RepoActivity: Equatable {
         case .fetching: return "获取中"
         case .pulling: return "拉取中"
         case .pushing: return "推送中"
+        case .committing: return "提交中"
         }
     }
 }
@@ -95,10 +147,27 @@ struct Repo: Identifiable, Equatable {
 
     var light: StatusLight {
         if error != nil { return .red }
-        guard let status, status.branch != nil, status.upstream != nil else { return .gray }
+        guard let status else { return .gray }
+        if status.branch == nil || status.upstream == nil {
+            return status.changes > 0 ? .dirty : .gray
+        }
         if status.behind > 0 { return .red }
-        if status.ahead > 0 || status.changes > 0 || status.upstreamGone { return .yellow }
+        if status.ahead > 0 || status.upstreamGone { return .yellow }
+        if status.changes > 0 { return .dirty }
         return .green
+    }
+
+    var canCommit: Bool {
+        (status?.changes ?? 0) > 0
+    }
+
+    /// 干净的已同步仓库与干净的无远端仓库都收进底部折叠行，不占用待处理区。
+    var isArchived: Bool {
+        error == nil && light <= .green
+    }
+
+    var hasRemoteException: Bool {
+        error != nil || light == .red || light == .yellow
     }
 
     var syncAction: SyncAction? {

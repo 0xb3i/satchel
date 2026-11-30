@@ -150,6 +150,21 @@ final class RepoStore: ObservableObject {
         await forEach(ids) { await $0.sync($1) }
     }
 
+    /// 一键暂存并提交全部改动（未传说明时按改动文件名自动生成）。
+    /// 仓库自带 post-commit 推送 hook 时会自然执行；若提交刷新后仍有未推送提交且未落后远端，则顺手补推。
+    func commit(_ id: String, message: String? = nil) async {
+        guard let repo = repo(id), let status = repo.status, status.changes > 0 else { return }
+        let raw = (message ?? status.defaultCommitMessage).trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalMessage = raw.isEmpty ? status.defaultCommitMessage : raw
+        await perform(.committing, on: id, failure: "提交失败") { await GitClient.commitAll($0, message: finalMessage) }
+        guard let updated = self.repo(id),
+              updated.error == nil,
+              let newStatus = updated.status,
+              newStatus.upstream != nil, !newStatus.upstreamGone,
+              newStatus.behind == 0, newStatus.ahead > 0 else { return }
+        await perform(.pushing, on: id, failure: "已提交，推送失败") { await GitClient.push($0) }
+    }
+
     func hide(_ id: String) {
         guard !preferences.hiddenRepos.contains(id) else { return }
         preferences.hiddenRepos.append(id)

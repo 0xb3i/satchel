@@ -15,6 +15,8 @@ final class StatusItemController: NSObject {
     private let popover = NSPopover()
     private let dot = NSView()
     private var subscriptions = Set<AnyCancellable>()
+    /// 面板打开期间监听其他应用里的点击：无 Dock 图标的应用里，.transient 弹出框点外面不一定会关。
+    private var outsideClickMonitor: Any?
 
     init(store: RepoStore, keepAwake: KeepAwake, trashHotKey: GlobalHotKey, emptyTrash: @escaping () -> Void, openSettings: @escaping () -> Void) {
         self.store = store
@@ -57,6 +59,9 @@ final class StatusItemController: NSObject {
                     self?.popover.performClose(nil)
                     self?.openSettings()
                 },
+                closePopover: { [weak self] in
+                    self?.popover.performClose(nil)
+                },
                 quit: { NSApp.terminate(nil) }
             )
         )
@@ -65,6 +70,7 @@ final class StatusItemController: NSObject {
         popover.contentViewController = hosting
         popover.behavior = .transient
         popover.animates = true
+        popover.delegate = self
 
         store.objectWillChange
             .merge(with: keepAwake.objectWillChange)
@@ -92,7 +98,8 @@ final class StatusItemController: NSObject {
         switch light {
         case .gray: return "Satchel"
         case .green: return "所有仓库都已同步"
-        case .yellow: return "有未推送的提交或未提交的改动"
+        case .dirty: return "有未提交的本地改动"
+        case .yellow: return "有未推送的提交"
         case .red: return "有仓库落后于远端或操作失败"
         }
     }
@@ -113,7 +120,16 @@ final class StatusItemController: NSObject {
         }
         store.refreshIfStale()
         NSApp.activate(ignoringOtherApps: true)
+        popover.animates = true
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+            MainActor.assumeIsolated { self?.popover.performClose(nil) }
+        }
+    }
+
+    private func removeOutsideClickMonitor() {
+        if let outsideClickMonitor { NSEvent.removeMonitor(outsideClickMonitor) }
+        outsideClickMonitor = nil
     }
 
     private func showMenu() {
@@ -131,4 +147,15 @@ final class StatusItemController: NSObject {
     @objc private func fetchAll() { Task { await store.fetchAll() } }
     @objc private func syncAll() { Task { await store.syncAll() } }
     @objc private func showSettings() { openSettings() }
+}
+
+extension StatusItemController: NSPopoverDelegate {
+    /// 出现时保留系统的淡入动画；之后关闭尺寸动画，展开/收起已同步时高度一次到位，不会滑动。
+    nonisolated func popoverDidShow(_ notification: Notification) {
+        MainActor.assumeIsolated { popover.animates = false }
+    }
+
+    nonisolated func popoverDidClose(_ notification: Notification) {
+        MainActor.assumeIsolated { removeOutsideClickMonitor() }
+    }
 }

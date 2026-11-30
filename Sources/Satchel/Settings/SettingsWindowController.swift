@@ -21,6 +21,12 @@ final class SettingsWindowController {
         self.window = window
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+        // 窗口真正上屏后再布局、重画一次，保证首帧里的控件按最终尺寸绘制。
+        DispatchQueue.main.async {
+            window.contentView?.needsLayout = true
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.contentView?.display()
+        }
     }
 
     private func makeWindow() -> NSWindow {
@@ -36,8 +42,10 @@ final class SettingsWindowController {
             tabs.addTabViewItem(item)
         }
 
+        // 直接按第一页的实际尺寸创建：从 0×0 撑开时，macOS 26 的开关滑块（玻璃材质）会停留在零尺寸，打开后只剩一条色块。
+        let initialSize = tabs.tabViewItems.first?.viewController?.view.fittingSize ?? NSSize(width: 520, height: 400)
         let window = NSWindow(
-            contentRect: .zero,
+            contentRect: NSRect(origin: .zero, size: initialSize),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false

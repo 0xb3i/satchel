@@ -17,6 +17,8 @@ final class RepoStatusTests: XCTestCase {
         XCTAssertEqual(status.ahead, 2)
         XCTAssertEqual(status.behind, 3)
         XCTAssertEqual(status.changes, 2)
+        XCTAssertEqual(status.changedPaths, ["README.md", "notes.txt"])
+        XCTAssertEqual(status.defaultCommitMessage, "更新 README.md 和 notes.txt")
         XCTAssertFalse(status.upstreamGone)
     }
 
@@ -45,8 +47,10 @@ final class RepoLightTests: XCTestCase {
         XCTAssertNil(synced.syncAction)
 
         let dirty = repo(RepoStatus(branch: "main", upstream: "origin/main", changes: 3))
-        XCTAssertEqual(dirty.light, .yellow)
+        XCTAssertEqual(dirty.light, .dirty)
         XCTAssertEqual(dirty.detail, "3 处未提交改动")
+        XCTAssertTrue(dirty.canCommit)
+        XCTAssertFalse(dirty.isArchived)
 
         let ahead = repo(RepoStatus(branch: "main", upstream: "origin/main", ahead: 1))
         XCTAssertEqual(ahead.light, .yellow)
@@ -63,7 +67,13 @@ final class RepoLightTests: XCTestCase {
 
         let local = repo(RepoStatus(branch: "main"))
         XCTAssertEqual(local.light, .gray)
+        XCTAssertTrue(local.isArchived)
         XCTAssertNil(local.syncAction)
+
+        let dirtyLocal = repo(RepoStatus(branch: "main", changes: 2))
+        XCTAssertEqual(dirtyLocal.light, .dirty)
+        XCTAssertFalse(dirtyLocal.isArchived)
+        XCTAssertTrue(dirtyLocal.canCommit)
 
         let gone = repo(RepoStatus(branch: "old", upstream: "origin/old", upstreamGone: true))
         XCTAssertEqual(gone.light, .yellow)
