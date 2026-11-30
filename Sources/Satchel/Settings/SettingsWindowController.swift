@@ -1,0 +1,101 @@
+import AppKit
+import SwiftUI
+
+/// 设置窗口：单例复用，工具栏图标分页（与系统设置类窗口一致），窗口标题随当前分页变化。
+/// 打开时把应用切到前台，否则无 Dock 图标的应用的窗口会落在其他窗口后面。
+@MainActor
+final class SettingsWindowController {
+    private let preferences: Preferences
+    private let store: RepoStore
+    private let trashHotKey: GlobalHotKey
+    private var window: NSWindow?
+
+    init(preferences: Preferences, store: RepoStore, trashHotKey: GlobalHotKey) {
+        self.preferences = preferences
+        self.store = store
+        self.trashHotKey = trashHotKey
+    }
+
+    func show() {
+        let window = self.window ?? makeWindow()
+        self.window = window
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func makeWindow() -> NSWindow {
+        let tabs = SettingsTabViewController()
+        tabs.tabStyle = .toolbar
+        tabs.transitionOptions = [.crossfade, .allowUserInteraction]
+        for tab in SettingsTab.allCases {
+            let page = makePage(for: tab)
+            page.title = tab.title
+            let item = NSTabViewItem(viewController: page)
+            item.label = tab.title
+            item.image = NSImage(systemSymbolName: tab.symbolName, accessibilityDescription: tab.title)
+            tabs.addTabViewItem(item)
+        }
+
+        let window = NSWindow(
+            contentRect: .zero,
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentViewController = tabs
+        window.toolbarStyle = .preference
+        window.isReleasedWhenClosed = false
+        tabs.fitWindowToSelectedTab(animated: false)
+        window.center()
+        return window
+    }
+
+    private func makePage(for tab: SettingsTab) -> NSViewController {
+        switch tab {
+        case .general:
+            return hosting(GeneralSettingsView(preferences: preferences))
+        case .git:
+            return hosting(GitSettingsView(preferences: preferences, store: store))
+        case .shortcuts:
+            return hosting(ShortcutSettingsView(preferences: preferences, trashHotKey: trashHotKey))
+        }
+    }
+
+    /// 只上报 preferredContentSize，不加尺寸约束，窗口大小由分页控制器统一调整。
+    private func hosting<Page: View>(_ page: Page) -> NSViewController {
+        let controller = NSHostingController(rootView: page)
+        controller.sizingOptions = [.preferredContentSize]
+        return controller
+    }
+}
+
+/// 切换分页或页面内容高度变化时，保持窗口顶边不动、按当前页的高度伸缩窗口。
+private final class SettingsTabViewController: NSTabViewController {
+    override func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
+        super.tabView(tabView, didSelect: tabViewItem)
+        fitWindowToSelectedTab(animated: view.window?.isVisible == true)
+    }
+
+    override func preferredContentSizeDidChange(for viewController: NSViewController) {
+        guard viewController === selectedPage else { return }
+        fitWindowToSelectedTab(animated: true)
+    }
+
+    func fitWindowToSelectedTab(animated: Bool) {
+        guard let window = view.window, let page = selectedPage else { return }
+        window.title = page.title ?? ""
+        var size = page.preferredContentSize
+        if size == .zero { size = page.view.fittingSize }
+        guard size.width > 0, size.height > 0 else { return }
+
+        var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
+        frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
+        if frame.size == window.frame.size { return }
+        window.setFrame(frame, display: true, animate: animated)
+    }
+
+    private var selectedPage: NSViewController? {
+        guard tabViewItems.indices.contains(selectedTabViewItemIndex) else { return nil }
+        return tabViewItems[selectedTabViewItemIndex].viewController
+    }
+}
