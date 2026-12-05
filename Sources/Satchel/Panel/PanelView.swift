@@ -486,12 +486,12 @@ private struct RepoRow: View {
 
     @ViewBuilder
     private var primaryHoverAction: some View {
-        if let action = repo.syncAction {
+        if repo.canSync {
             IconButton(
-                symbol: action == .pull ? "icloud.and.arrow.down" : "icloud.and.arrow.up",
+                symbol: repo.syncAction == .pull ? "icloud.and.arrow.down" : "icloud.and.arrow.up",
                 size: 14,
                 emphasized: true,
-                help: syncHelp(action)
+                help: syncHelp
             ) {
                 Task { await store.sync(repo.id) }
             }
@@ -523,13 +523,20 @@ private struct RepoRow: View {
         }
     }
 
-    private func syncHelp(_ action: SyncAction) -> String {
+    /// 同步会做的每一件事各占一行：当前分支怎么处理，以及顺带推送哪些其他分支。
+    private var syncHelp: String {
         let branch = repo.status?.branch ?? "当前分支"
-        switch action {
-        case .pull: return "快进拉取 \(branch) 在远端的新提交"
-        case .push: return "推送 \(branch) 的本地提交"
-        case .publish: return "发布 \(branch) 到 \(repo.status?.publishRemote ?? "远端")，并设为上游分支"
+        var lines: [String] = []
+        switch repo.syncAction {
+        case .pull: lines.append("快进拉取 \(branch) 在远端的新提交")
+        case .push: lines.append("推送 \(branch) 的本地提交")
+        case .publish: lines.append("发布 \(branch) 到 \(repo.status?.publishRemote ?? "远端")，并设为上游分支")
+        case nil: break
         }
+        for other in repo.pushableOthers {
+            lines.append(other.remote == nil ? "发布 \(other.name)（\(other.commits) 个提交）" : "推送 \(other.name)（\(other.commits) 个提交）")
+        }
+        return lines.joined(separator: "\n")
     }
 
     /// 输入框是浅灰底胶囊、不描边，“提交”是这一栏唯一的浅蓝底胶囊。
@@ -588,6 +595,17 @@ private struct RepoRow: View {
         if let action = repo.syncAction {
             Button(action.title) { Task { await store.sync(repo.id) } }
                 .disabled(repo.activity != nil)
+        }
+        if let status = repo.status, !status.otherUnpushed.isEmpty {
+            // 每个没检出的未推送分支单独一项：能直接推的可点，落后远端的只能切过去处理。
+            Divider()
+            ForEach(status.otherUnpushed, id: \.name) { branch in
+                let verb = branch.remote == nil ? "发布" : "推送"
+                Button("\(verb) \(branch.name)（\(branch.commits) 个提交）") {
+                    Task { await store.pushBranch(repo.id, branch.name) }
+                }
+                .disabled(repo.activity != nil || !branch.isPushable(publishRemote: status.publishRemote))
+            }
         }
         Divider()
         Button("不再显示此仓库") { store.hide(repo.id) }

@@ -125,6 +125,16 @@ struct RepoStatus: Equatable, Sendable {
 struct UnpushedBranch: Equatable, Sendable {
     var name: String
     var commits: Int
+    /// 落后上游的提交数；落后时推送会被拒绝，需要先切过去处理。
+    var behind = 0
+    /// 上游所在的远端与远端分支（refs/heads/…）；没有上游时为 nil，推送即发布。
+    var remote: String?
+    var remoteRef: String?
+
+    /// 不切换分支就能直接推上去：有上游且不落后，或者没有上游、可以发布到默认远端。
+    func isPushable(publishRemote: String?) -> Bool {
+        behind == 0 && (remote != nil && remoteRef != nil || remote == nil && publishRemote != nil)
+    }
 }
 
 /// `git for-each-ref refs/heads` 的一行：分支名、是否有上游、上游是否已删、领先上游几个提交。
@@ -133,8 +143,13 @@ struct LocalBranch: Equatable, Sendable {
     var hasUpstream: Bool
     var upstreamGone: Bool
     var ahead: Int
+    var behind = 0
+    var remote: String?
+    var remoteRef: String?
 
-    /// 解析 `--format=%(refname)%09%(upstream)%09%(upstream:track,nobracket)` 的输出。
+    static let format = "%(refname)%09%(upstream)%09%(upstream:track,nobracket)%09%(upstream:remotename)%09%(upstream:remoteref)"
+
+    /// 解析 `for-each-ref --format=<format>` 的输出。
     static func parse(_ output: String) -> [LocalBranch] {
         output.split(whereSeparator: \.isNewline).compactMap { line in
             let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
@@ -142,15 +157,23 @@ struct LocalBranch: Equatable, Sendable {
             let upstream = fields.count > 1 ? fields[1] : ""
             let track = fields.count > 2 ? fields[2] : ""
             var ahead = 0
+            var behind = 0
             for part in track.split(separator: ",") {
                 let words = part.split(separator: " ")
-                if words.count == 2, words[0] == "ahead" { ahead = Int(words[1]) ?? 0 }
+                guard words.count == 2 else { continue }
+                if words[0] == "ahead" { ahead = Int(words[1]) ?? 0 }
+                if words[0] == "behind" { behind = Int(words[1]) ?? 0 }
             }
+            let remote = fields.count > 3 && !fields[3].isEmpty ? fields[3] : nil
+            let remoteRef = fields.count > 4 && !fields[4].isEmpty ? fields[4] : nil
             return LocalBranch(
                 name: String(ref.dropFirst("refs/heads/".count)),
                 hasUpstream: !upstream.isEmpty,
                 upstreamGone: track == "gone",
-                ahead: ahead
+                ahead: ahead,
+                behind: behind,
+                remote: remote,
+                remoteRef: remoteRef
             )
         }
     }
@@ -245,6 +268,17 @@ struct Repo: Identifiable, Equatable {
 
     var hasRemoteException: Bool {
         error != nil || light == .red || light == .yellow
+    }
+
+    /// 不用切换分支就能顺带推上去的其他分支。
+    var pushableOthers: [UnpushedBranch] {
+        guard let status else { return [] }
+        return status.otherUnpushed.filter { $0.isPushable(publishRemote: status.publishRemote) }
+    }
+
+    /// 一键同步有事可做：当前分支要拉取/推送/发布，或者有其他分支可以直接推送。
+    var canSync: Bool {
+        syncAction != nil || !pushableOthers.isEmpty
     }
 
     var syncAction: SyncAction? {

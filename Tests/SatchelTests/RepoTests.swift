@@ -112,6 +112,13 @@ final class RepoLightTests: XCTestCase {
         XCTAssertFalse(r.isArchived)
         XCTAssertNil(r.syncAction)
         XCTAssertEqual(r.detail, "已同步，另有 1 个分支未推送")
+        // 没有上游的分支可以发布到 origin，同步有事可做。
+        XCTAssertTrue(r.canSync)
+
+        let behind = UnpushedBranch(name: "main", commits: 1, behind: 2, remote: "origin", remoteRef: "refs/heads/main")
+        let blocked = repo(RepoStatus(branch: "feature", upstream: "origin/feature", remotes: ["origin"], otherUnpushed: [behind]))
+        XCTAssertEqual(blocked.light, .yellow)
+        XCTAssertFalse(blocked.canSync)
     }
 
     func testErrorTurnsLightRedButKeepsSyncAction() {
@@ -124,14 +131,14 @@ final class RepoLightTests: XCTestCase {
 
 final class LocalBranchTests: XCTestCase {
     func testParsesForEachRefTracking() {
-        let output = "refs/heads/main\trefs/remotes/origin/main\t\n"
-            + "refs/heads/feature/x\trefs/remotes/origin/feature/x\tahead 2, behind 1\n"
-            + "refs/heads/old\trefs/remotes/origin/old\tgone\n"
-            + "refs/heads/local\t\t\n"
+        let output = "refs/heads/main\trefs/remotes/origin/main\t\torigin\trefs/heads/main\n"
+            + "refs/heads/feature/x\trefs/remotes/origin/feature/x\tahead 2, behind 1\torigin\trefs/heads/feature/x\n"
+            + "refs/heads/old\trefs/remotes/origin/old\tgone\torigin\trefs/heads/old\n"
+            + "refs/heads/local\t\t\t\t\n"
         XCTAssertEqual(LocalBranch.parse(output), [
-            LocalBranch(name: "main", hasUpstream: true, upstreamGone: false, ahead: 0),
-            LocalBranch(name: "feature/x", hasUpstream: true, upstreamGone: false, ahead: 2),
-            LocalBranch(name: "old", hasUpstream: true, upstreamGone: true, ahead: 0),
+            LocalBranch(name: "main", hasUpstream: true, upstreamGone: false, ahead: 0, remote: "origin", remoteRef: "refs/heads/main"),
+            LocalBranch(name: "feature/x", hasUpstream: true, upstreamGone: false, ahead: 2, behind: 1, remote: "origin", remoteRef: "refs/heads/feature/x"),
+            LocalBranch(name: "old", hasUpstream: true, upstreamGone: true, ahead: 0, remote: "origin", remoteRef: "refs/heads/old"),
             LocalBranch(name: "local", hasUpstream: false, upstreamGone: false, ahead: 0),
         ])
     }

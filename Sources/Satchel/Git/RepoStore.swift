@@ -65,7 +65,7 @@ final class RepoStore: ObservableObject {
     }
 
     var pendingSyncCount: Int {
-        repos.filter { $0.syncAction != nil }.count
+        repos.filter(\.canSync).count
     }
 
     // MARK: - 扫描与刷新
@@ -130,6 +130,7 @@ final class RepoStore: ObservableObject {
         await forEach(ids) { await $0.fetch($1) }
     }
 
+    /// 先处理当前分支（拉取、推送或发布），再把其他能直接推送的分支推上去。
     func sync(_ id: String) async {
         switch repo(id)?.syncAction {
         case .pull:
@@ -142,6 +143,21 @@ final class RepoStore: ObservableObject {
         case nil:
             break
         }
+        guard let repo = repo(id), repo.error == nil else { return }
+        for branch in repo.pushableOthers {
+            await pushBranch(id, branch.name)
+            if self.repo(id)?.error != nil { return }
+        }
+    }
+
+    /// 推送一个没有检出的分支。
+    func pushBranch(_ id: String, _ name: String) async {
+        guard let status = repo(id)?.status,
+              let branch = status.otherUnpushed.first(where: { $0.name == name }) else { return }
+        let publishRemote = status.publishRemote
+        await perform(.pushing, on: id, failure: "推送 \(name) 失败") {
+            await GitClient.pushBranch($0, branch, publishRemote: publishRemote)
+        }
     }
 
     /// 先获取一遍拿到最新状态，再对可快进拉取、可直接推送或待发布的仓库同步；分叉的仓库跳过。
@@ -150,7 +166,7 @@ final class RepoStore: ObservableObject {
         isSyncingAll = true
         defer { isSyncingAll = false }
         await fetchAll()
-        let ids = repos.filter { $0.syncAction != nil && $0.activity == nil }.map(\.id)
+        let ids = repos.filter { $0.canSync && $0.activity == nil }.map(\.id)
         await forEach(ids) { await $0.sync($1) }
     }
 

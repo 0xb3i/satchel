@@ -40,7 +40,7 @@ enum GitClient {
         guard !status.remotes.isEmpty else { return }
 
         let refs = await run(
-            ["for-each-ref", "--format=%(refname)%09%(upstream)%09%(upstream:track,nobracket)", "refs/heads"],
+            ["for-each-ref", "--format=\(LocalBranch.format)", "refs/heads"],
             in: repo,
             timeout: 30
         )
@@ -55,7 +55,10 @@ enum GitClient {
             if branch.name == status.branch {
                 if !branch.hasUpstream { status.unpublished = commits }
             } else if commits > 0 {
-                others.append(UnpushedBranch(name: branch.name, commits: commits))
+                others.append(UnpushedBranch(
+                    name: branch.name, commits: commits, behind: branch.behind,
+                    remote: branch.remote, remoteRef: branch.remoteRef
+                ))
             }
         }
         status.otherUnpushed = others
@@ -77,6 +80,17 @@ enum GitClient {
     /// 把当前分支推到远端同名分支并设为上游。
     static func publish(_ repo: URL, to remote: String) async -> Result<Void, GitError> {
         await performNetwork(["push", "--quiet", "--set-upstream", remote, "HEAD"], in: repo)
+    }
+
+    /// 推送一个没有检出的本地分支：有上游推到上游（远端有新提交时 git 会拒绝，不会覆盖），没有上游就发布到同名分支并设为上游。
+    /// 不切换分支、不碰工作区。
+    static func pushBranch(_ repo: URL, _ branch: UnpushedBranch, publishRemote: String?) async -> Result<Void, GitError> {
+        let source = "refs/heads/\(branch.name)"
+        if let remote = branch.remote, let remoteRef = branch.remoteRef {
+            return await performNetwork(["push", "--quiet", remote, "\(source):\(remoteRef)"], in: repo)
+        }
+        guard let publishRemote else { return .failure(GitError("没有可发布的远端")) }
+        return await performNetwork(["push", "--quiet", "--set-upstream", publishRemote, "\(source):\(source)"], in: repo)
     }
 
     /// 暂存全部改动（遵守 .gitignore）并提交。仓库自带的 hook 照常运行。
