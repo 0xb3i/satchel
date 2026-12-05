@@ -42,13 +42,14 @@ struct RepoIconView: View {
                         .frame(width: Self.side, height: Self.side)
                 }
             case .none:
+                // 首字母方块：半透明灰片底 + 次要灰字，和圆形图标按钮的悬停底同一种灰。
                 Text(Self.monogram(for: name))
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 16, height: 16)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Theme.inkSecondary)
+                    .frame(width: 17, height: 17)
                     .background(
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(Color.primary.opacity(0.08))
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(Theme.chip)
                     )
                     .frame(width: Self.side, height: Self.side)
             }

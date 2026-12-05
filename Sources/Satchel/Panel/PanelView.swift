@@ -9,7 +9,8 @@ struct PanelActions {
     var quit: () -> Void
 }
 
-/// 点击菜单栏图标弹出的面板：标题与刷新、仓库列表，底部是菜单式的工具行。
+/// 点击菜单栏图标弹出的面板：白底上是标题与仓库列表，底部羊皮纸灰底上是工具行和页脚。
+/// 两块之间不画分割线，底色变化本身就是分隔（Apple 的版块交替）。
 /// 日常常态聚焦于本地未提交改动，远端落后/漏推/报错按需置顶；已同步与无远端仓库折叠归档。
 struct PanelView: View {
     @ObservedObject var store: RepoStore
@@ -23,51 +24,45 @@ struct PanelView: View {
     @StateObject private var hover = HoverTracker()
 
     private static let width: CGFloat = 340
-    private static let rowHeight: CGFloat = 32
+    fileprivate static let rowHeight: CGFloat = 34
     private static let rowSpacing: CGFloat = 2
-    private static let maxListHeight: CGFloat = 34 * 11
+    private static let maxListHeight: CGFloat = (rowHeight + rowSpacing) * 11
+    /// 自定义提交说明栏：输入框 28 + 上 2 下 6 的留白。
+    fileprivate static let commitBarHeight: CGFloat = 36
 
     var body: some View {
         VStack(spacing: 0) {
             header
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
-                .padding(.bottom, 4)
+                .padding(.leading, 18)
+                .padding(.trailing, 12)
+                .padding(.top, 14)
+                .padding(.bottom, 6)
 
             repoList
                 .padding(.horizontal, 8)
+                .padding(.bottom, 10)
+
+            VStack(spacing: 0) {
+                VStack(spacing: Self.rowSpacing) {
+                    keepAwakeRow
+                    MenuRow(symbol: "trash", title: "清空废纸篓", action: actions.emptyTrash) {
+                        Text(trashHotKey.isEnabled ? trashHotKey.shortcut.displayString : "")
+                            .font(Theme.calloutFont)
+                            .foregroundStyle(Theme.inkSecondary)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.top, 8)
                 .padding(.bottom, 6)
 
-            Divider()
-                .padding(.horizontal, 14)
-
-            VStack(spacing: 2) {
-                keepAwakeRow
-                MenuRow(symbol: "trash", title: "清空废纸篓", action: actions.emptyTrash) {
-                    Text(trashHotKey.isEnabled ? trashHotKey.shortcut.displayString : "")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
-                }
+                footer
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-
-            Divider()
-                .padding(.horizontal, 14)
-
-            HStack(spacing: 0) {
-                MenuRow(symbol: "gearshape", title: "设置…", action: actions.openSettings) { EmptyView() }
-                    .keyboardShortcut(",", modifiers: .command)
-                MenuRow(symbol: "power", title: "退出", action: actions.quit) { EmptyView() }
-                    .keyboardShortcut("q", modifiers: .command)
-                    .fixedSize()
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .background(Theme.parchment)
         }
         .frame(width: Self.width)
-        // 铺不透明的窗口底色：弹出框默认是半透明材质，身后窗口的颜色会透上来，面板底色和文字对比随背景忽深忽浅。
-        .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
+        // 铺不透明底色：弹出框默认是半透明材质，身后窗口的颜色会透上来，面板底色和文字对比随背景忽深忽浅。
+        .background(Theme.canvas.ignoresSafeArea())
+        .tint(Theme.accent)
         .environmentObject(hover)
         .onAppear { hover.reset() }
     }
@@ -75,34 +70,36 @@ struct PanelView: View {
     // MARK: - 顶部
 
     /// 不再放应用名大标题：菜单栏图标已经标识了应用，面板只有仓库一个主分组，直接以“仓库”为标题，批量操作和刷新放在同一行右侧。
+    /// 批量操作是 Action Blue 文字链接，与行内的灰色信息区分开：蓝色只表示“可以点”。
     private var header: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 14) {
             Text("仓库")
-                .font(.system(size: 15, weight: .semibold))
+                .font(Theme.titleFont)
+                .foregroundStyle(Theme.ink)
             Spacer()
             if store.pendingSyncCount > 0 {
-                QuietTextButton(
-                    title: "同步 \(store.pendingSyncCount)",
-                    help: "全部同步：先获取，再快进拉取落后的仓库、推送领先的仓库；分叉的仓库跳过"
-                ) {
+                Button {
                     Task { await store.syncAll() }
+                } label: {
+                    Text("同步 \(store.pendingSyncCount)").monospacedDigit()
                 }
+                .buttonStyle(LinkButtonStyle())
+                .help("全部同步：先获取，再快进拉取落后的仓库、推送领先的仓库；分叉的仓库跳过")
                 .disabled(store.isSyncingAll || store.isCommittingAll)
             }
             if store.pendingCommitCount > 0 {
                 let count = store.pendingCommitCount
-                QuietTextButton(
-                    title: count > 1 ? "全部提交" : "一键提交",
-                    help: "按各自改动文件名生成默认说明并提交全部 \(count) 个仓库"
-                ) {
+                Button(count > 1 ? "全部提交" : "一键提交") {
                     Task { await store.commitAll() }
                 }
+                .buttonStyle(LinkButtonStyle())
+                .help("按各自改动文件名生成默认说明并提交全部 \(count) 个仓库")
                 .disabled(store.isCommittingAll || store.isSyncingAll)
             }
             if store.isFetchingAll || store.isSyncingAll || store.isCommittingAll {
                 ProgressView()
                     .controlSize(.small)
-                    .frame(width: 22, height: 22)
+                    .frame(width: 24, height: 24)
                     .help(store.isCommittingAll ? "提交中…" : store.isSyncingAll ? "同步中…" : "获取中…")
             } else {
                 IconButton(symbol: "arrow.clockwise", size: 13, help: fetchHelp) {
@@ -110,7 +107,28 @@ struct PanelView: View {
                 }
             }
         }
-        .frame(height: 28)
+        .frame(height: 30)
+    }
+
+    // MARK: - 页脚
+
+    /// 设置与退出是低频入口，按 Apple 页脚的做法收成一行灰色小字链接，不再占两条菜单行。
+    private var footer: some View {
+        HStack {
+            Button("设置…", action: actions.openSettings)
+                .keyboardShortcut(",", modifiers: .command)
+            Spacer()
+            Button("退出 Satchel", action: actions.quit)
+                .keyboardShortcut("q", modifiers: .command)
+        }
+        .buttonStyle(LinkButtonStyle(tint: Theme.inkSecondary, font: Theme.captionFont))
+        .padding(.horizontal, 18)
+        .frame(height: 36)
+        .overlay(alignment: .top) {
+            Theme.hairline
+                .frame(height: 1)
+                .padding(.horizontal, 18)
+        }
     }
 
     // MARK: - 仓库
@@ -133,10 +151,10 @@ struct PanelView: View {
 
         if repos.isEmpty {
             Text(store.hasScanned ? "在设置中添加存放仓库的文件夹" : "正在查找仓库…")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                .font(Theme.calloutFont)
+                .foregroundStyle(Theme.inkSecondary)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 18)
+                .padding(.vertical, 20)
         } else {
             let contentHeight = estimatedListHeight(
                 active: active,
@@ -221,7 +239,7 @@ struct PanelView: View {
         }
         var height = CGFloat(active.count) * step - Self.rowSpacing
         for repo in active where editingCommitID == repo.id {
-            height += 34
+            height += Self.commitBarHeight
         }
         if archivedCount > 0 {
             height += Self.rowSpacing + Self.rowHeight
@@ -240,29 +258,29 @@ struct PanelView: View {
             title: "保持唤醒",
             action: keepAwake.toggle
         ) {
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
+                // 时长选择是可点的文字链接：Action Blue + 小箭头，开启后显示剩余时间。
                 Button {
                     showDurationMenu()
                 } label: {
                     HStack(spacing: 3) {
                         TimelineView(.periodic(from: .now, by: 30)) { context in
                             Text(keepAwake.isActive ? keepAwake.remainingText(now: context.date) : "定时")
+                                .monospacedDigit()
                         }
                         Image(systemName: "chevron.down")
                             .font(.system(size: 9, weight: .semibold))
                     }
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(LinkButtonStyle(font: Theme.captionFont))
                 .help("选择保持唤醒多久")
 
                 Toggle("", isOn: Binding(get: { keepAwake.isActive }, set: { _ in keepAwake.toggle() }))
                     .toggleStyle(.switch)
                     .controlSize(.small)
-                    .tint(Color(nsColor: .systemGray))
+                    .tint(Theme.accent)
                     .labelsHidden()
+                    .accessibilityLabel("保持唤醒")
             }
         }
     }
@@ -340,15 +358,15 @@ private struct RepoRow: View {
                 HStack(spacing: 4) {
                     Button(action: openInTerminal) {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            // 仓库名多为小写英文，常规字重在中文菜单旁显得单薄，用中等字重。
+                            // 字重只用常规：Apple 的字重阶梯没有中等，靠比菜单默认大一号的 14pt 撑住小写英文名。
                             Text(repo.name)
-                                .font(.system(size: 13, weight: isDimmed ? .regular : .medium))
-                                .foregroundStyle(isDimmed ? .secondary : .primary)
+                                .font(Theme.bodyFont)
+                                .foregroundStyle(isDimmed ? Theme.inkSecondary : Theme.ink)
                                 .lineLimit(1)
                             if !isDimmed, let branch = repo.status?.branch, !(repo.status?.isDefaultBranch ?? true) {
                                 Text(branch)
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.tertiary)
+                                    .font(Theme.captionFont)
+                                    .foregroundStyle(Theme.inkTertiary)
                                     .lineLimit(1)
                                     .truncationMode(.tail)
                             }
@@ -365,19 +383,16 @@ private struct RepoRow: View {
 
                 trailing
             }
-            .padding(.horizontal, 8)
-            .frame(height: 32)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(isHovered ? Color.primary.opacity(0.07) : .clear)
-            )
+            .padding(.horizontal, 10)
+            .frame(height: PanelView.rowHeight)
+            .background(HoverBackground(isHovered: isHovered))
             .contentShape(Rectangle())
             .onHover { hover.update(hoverID, hovering: $0) }
 
             if isEditingCommit {
                 customCommitBar
-                    .padding(.leading, 38)
-                    .padding(.trailing, 8)
+                    .padding(.leading, 40)
+                    .padding(.trailing, 10)
                     .padding(.top, 2)
                     .padding(.bottom, 6)
             }
@@ -391,7 +406,7 @@ private struct RepoRow: View {
         if repo.activity != nil {
             ProgressView().controlSize(.mini)
         } else if isHovered {
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 IconButton(symbol: "folder", size: 13, help: "在访达中显示", action: showInFinder)
                 IconButton(symbol: "terminal", size: 13, help: "在终端中打开", action: openInTerminal)
                 primaryHoverAction
@@ -440,25 +455,28 @@ private struct RepoRow: View {
         }
     }
 
+    /// 输入框沿用 Apple 搜索框的胶囊外形和细描边，“提交”是这一栏唯一的实心蓝色胶囊。
     private var customCommitBar: some View {
         HStack(spacing: 6) {
             TextField("输入提交说明", text: $commitDraft)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 4)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Color.primary.opacity(0.055))
-                )
+                .font(Theme.calloutFont)
+                .foregroundStyle(Theme.ink)
+                .padding(.horizontal, 12)
+                .frame(height: 28)
+                .background(Capsule().fill(Theme.canvas))
+                .overlay(Capsule().strokeBorder(Theme.hairline, lineWidth: 1))
                 .focused($isInputFocused)
                 .onSubmit(onSubmitCustomCommit)
                 .onExitCommand(perform: onCancelCustomCommit)
                 .onAppear { isInputFocused = true }
 
-            QuietTextButton(title: "提交", help: "按当前说明提交", action: onSubmitCustomCommit)
+            Button("提交", action: onSubmitCustomCommit)
+                .buttonStyle(PillButtonStyle(height: 26))
+                .help("按当前说明提交")
             IconButton(symbol: "xmark", size: 10, help: "取消", action: onCancelCustomCommit)
         }
+        .frame(height: 28)
     }
 
     private func openInTerminal() {
@@ -531,9 +549,9 @@ private struct RepoStatusView: View {
                 }
                 if status.changes > 0 {
                     Text("\(status.changes)")
-                        .font(.system(size: 13))
+                        .font(Theme.calloutFont)
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.inkSecondary)
                 }
             }
             if repo.error != nil {
@@ -544,12 +562,12 @@ private struct RepoStatusView: View {
 
     private struct StatusIcon: View {
         let symbol: String
-        var tint: Color?
+        var tint: Color = Theme.inkTertiary
 
         var body: some View {
             Image(systemName: symbol)
                 .font(.system(size: 12))
-                .foregroundStyle(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.tertiary))
+                .foregroundStyle(tint)
         }
     }
 
@@ -563,7 +581,7 @@ private struct RepoStatusView: View {
                 Image(systemName: symbol)
                     .font(.system(size: 10, weight: .semibold))
                 Text("\(value)")
-                    .font(.system(size: 13))
+                    .font(Theme.calloutFont)
                     .monospacedDigit()
             }
             .foregroundStyle(tint)
@@ -589,17 +607,14 @@ private struct ArchiveFoldRow: View {
                 if noRemoteCount > 0 { CountLabel(title: "无远端", count: noRemoteCount) }
                 Image(systemName: "chevron.right")
                     .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Theme.inkTertiary)
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
                     .padding(.leading, -6)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 8)
-            .frame(height: 32)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(isHovered ? Color.primary.opacity(0.07) : .clear)
-            )
+            .padding(.horizontal, 10)
+            .frame(height: PanelView.rowHeight)
+            .background(HoverBackground(isHovered: isHovered))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -625,23 +640,21 @@ private struct AllSyncedRow: View {
                     .foregroundStyle(StatusLight.green.color)
                     .frame(width: 20)
                 Text(noRemoteCount > 0 && syncedCount == 0 ? "没有需要处理的仓库" : "全部已同步")
-                    .font(.system(size: 13))
+                    .font(Theme.bodyFont)
+                    .foregroundStyle(Theme.ink)
                 Spacer(minLength: 0)
                 Text("\(syncedCount + noRemoteCount)")
-                    .font(.system(size: 12))
+                    .font(Theme.calloutFont)
                     .monospacedDigit()
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Theme.inkTertiary)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Theme.inkTertiary)
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
             }
-            .padding(.horizontal, 8)
-            .frame(height: 32)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(isHovered ? Color.primary.opacity(0.07) : .clear)
-            )
+            .padding(.horizontal, 10)
+            .frame(height: PanelView.rowHeight)
+            .background(HoverBackground(isHovered: isHovered))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -658,56 +671,43 @@ private struct CountLabel: View {
     var body: some View {
         HStack(spacing: 5) {
             Text(title)
-                .fontWeight(.semibold)
-                .foregroundStyle(.secondary)
+                .font(Theme.captionStrongFont)
+                .foregroundStyle(Theme.inkSecondary)
             Text("\(count)")
+                .font(Theme.captionFont)
                 .monospacedDigit()
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Theme.inkTertiary)
         }
-        .font(.system(size: 12))
     }
 }
 
 // MARK: - 状态色
 
-/// 菜单栏小点与行内指示共用这组收敛色：本地改动用中性灰，落后/出错用砖红，漏推用琥珀。
+/// 菜单栏小点与行内指示共用这组状态色：本地改动用中性灰，落后/出错用红，漏推用橙，全部同步用绿。
 extension StatusLight {
     var nsColor: NSColor? {
         switch self {
         case .gray: return nil
-        case .green: return Self.adaptive(light: 0x2F9E5B, dark: 0x4CC38A)
-        case .dirty: return Self.adaptive(light: 0x8E8E93, dark: 0x98989D)
-        case .yellow: return Self.adaptive(light: 0xC98A1B, dark: 0xE8B04B)
-        case .red: return Self.adaptive(light: 0xB07470, dark: 0xD48C86)
+        case .green: return Palette.positive
+        case .dirty: return Palette.neutral
+        case .yellow: return Palette.caution
+        case .red: return Palette.alert
         }
     }
 
     var color: Color {
-        nsColor.map { Color(nsColor: $0) } ?? Color.secondary
-    }
-
-    private static func adaptive(light: Int, dark: Int) -> NSColor {
-        NSColor(name: nil) { appearance in
-            let hex = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
-            return NSColor(
-                srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
-                green: CGFloat((hex >> 8) & 0xFF) / 255,
-                blue: CGFloat(hex & 0xFF) / 255,
-                alpha: 1
-            )
-        }
+        nsColor.map { Color(nsColor: $0) } ?? Theme.inkSecondary
     }
 }
 
 // MARK: - 小组件
 
-/// 纯图标按钮：无边框、平时无底色，只在指针停在图标上时出现浅底；默认次要灰（导航），emphasized 为主文字色（写操作）。
+/// 圆形纯图标按钮（Apple 的 button-icon-circular）：平时无底色，指针停在图标上才出现半透明灰圆片。
+/// 默认次要灰（导航类），emphasized 用 Action Blue（写操作，蓝色只表示“可以点”的主动作）。
 /// 不用更淡的三级灰：在行悬停底色上会像禁用。线宽统一中等字重，细线图标在浅灰底上发虚。
 private struct IconButton: View {
     let symbol: String
     let size: CGFloat
-    var weight: Font.Weight = .medium
-    var tint: Color? = nil
     var emphasized = false
     let help: String
     let action: () -> Void
@@ -718,61 +718,21 @@ private struct IconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: size, weight: weight))
-                .frame(width: 22, height: 22)
+                .font(.system(size: size, weight: .medium))
+                .frame(width: 24, height: 24)
                 .foregroundStyle(foreground)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Color.primary.opacity(isHovered ? 0.09 : 0))
-                )
-                .contentShape(Rectangle())
+                .background(Circle().fill(isHovered ? Theme.chip : Color.clear))
+                .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressable)
         .opacity(isEnabled ? 1 : 0.4)
         .onHover { isHovered = $0 }
         .help(help)
     }
 
-    private var foreground: AnyShapeStyle {
-        if let tint { return AnyShapeStyle(tint) }
-        if isHovered || emphasized { return AnyShapeStyle(.primary) }
-        return AnyShapeStyle(.secondary)
-    }
-}
-
-/// 纯文字轻操作按钮：无边框、无常驻胶囊底，悬停时变深并出现浅灰底。
-private struct QuietTextButton: View {
-    let title: String
-    var tint: Color? = nil
-    let help: String
-    let action: () -> Void
-
-    @Environment(\.isEnabled) private var isEnabled
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 12, weight: .medium))
-                .monospacedDigit()
-                .padding(.horizontal, 6)
-                .frame(height: 22)
-                .foregroundStyle(foreground)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Color.primary.opacity(isHovered ? 0.09 : 0))
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .opacity(isEnabled ? 1 : 0.4)
-        .onHover { isHovered = $0 }
-        .help(help)
-    }
-
-    private var foreground: AnyShapeStyle {
-        if let tint { return AnyShapeStyle(tint) }
-        return isHovered ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary)
+    private var foreground: Color {
+        if emphasized { return Theme.accent }
+        return isHovered ? Theme.ink : Theme.inkSecondary
     }
 }
 
@@ -792,11 +752,12 @@ private struct MenuRow<Trailing: View>: View {
             Button(action: action) {
                 HStack(spacing: 10) {
                     Image(systemName: symbol)
-                        .font(.system(size: 14))
+                        .font(.system(size: 15))
                         .frame(width: 20)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.inkSecondary)
                     Text(title)
-                        .font(.system(size: 13))
+                        .font(Theme.bodyFont)
+                        .foregroundStyle(Theme.ink)
                     Spacer(minLength: 0)
                 }
                 .frame(maxHeight: .infinity)
@@ -805,13 +766,20 @@ private struct MenuRow<Trailing: View>: View {
             .buttonStyle(.plain)
             trailing
         }
-        .padding(.horizontal, 8)
-        .frame(height: 32)
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(isHovered ? Color.primary.opacity(0.07) : .clear)
-        )
+        .padding(.horizontal, 10)
+        .frame(height: PanelView.rowHeight)
+        .background(HoverBackground(isHovered: isHovered))
         .onHover { hover.update(hoverID, hovering: $0) }
+    }
+}
+
+/// 所有行共用的悬停底：8pt 圆角（紧凑工具级）、极淡墨色，不加描边和阴影。
+private struct HoverBackground: View {
+    let isHovered: Bool
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
+            .fill(isHovered ? Theme.hover : Color.clear)
     }
 }
 

@@ -53,6 +53,8 @@ final class SettingsWindowController {
         )
         window.contentViewController = tabs
         window.toolbarStyle = .preference
+        // 与页面同一种羊皮纸灰，切换分页、窗口伸缩的瞬间也不会露出系统默认底色。
+        window.backgroundColor = Palette.parchment
         window.isReleasedWhenClosed = false
         tabs.fitWindowToSelectedTab()
         window.center()

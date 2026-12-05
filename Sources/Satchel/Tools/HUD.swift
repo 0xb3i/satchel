@@ -2,12 +2,13 @@ import AppKit
 import SwiftUI
 
 /// 给没有界面的快捷键操作一个短暂反馈：当前屏幕正中的一枚轻量胶囊，
-/// 一个灰色小图标加一行字，宽度随内容。用无描边、无阴影的毛玻璃：系统玻璃材质自带高光描边，显得太重。
+/// 一个灰色小图标加一行字，宽度随内容。按 Apple 悬浮条的做法：毛玻璃上铺一层 72% 的羊皮纸灰，
+/// 无描边、无阴影（系统玻璃材质自带高光描边，显得太重）。
 @MainActor
 final class HUD {
     static let shared = HUD()
 
-    private static let height: CGFloat = 40
+    fileprivate static let height: CGFloat = 44
 
     private var panel: NSPanel?
     private var hideWork: DispatchWorkItem?
@@ -112,21 +113,23 @@ private struct HUDContent: View {
     let subtitle: String?
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Image(systemName: symbol)
-                .font(.system(size: 14))
-                .foregroundStyle(.secondary)
+                .font(.system(size: 15))
+                .foregroundStyle(Theme.inkSecondary)
             Text(title)
-                .font(.system(size: 13))
+                .font(Theme.bodyFont)
+                .foregroundStyle(Theme.ink)
             if let subtitle {
                 Text(subtitle)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
+                    .font(Theme.bodyFont)
+                    .foregroundStyle(Theme.inkSecondary)
             }
         }
         .lineLimit(1)
         .fixedSize()
-        .padding(.horizontal, 16)
-        .frame(height: 40)
+        .padding(.horizontal, 20)
+        .frame(height: HUD.height)
+        .background(Capsule().fill(Theme.parchment.opacity(0.72)))
     }
 }

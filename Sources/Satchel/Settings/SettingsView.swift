@@ -35,23 +35,27 @@ struct GeneralSettingsView: View {
 
     var body: some View {
         SettingsPage {
-            Section("应用") {
-                Toggle(isOn: Binding(get: { launchAtLogin }, set: setLaunchAtLogin)) {
-                    SettingLabel("登录时启动", error: loginError)
-                }
+            SettingsGroup("应用") {
+                ToggleRow("登录时启动", error: loginError, isOn: Binding(get: { launchAtLogin }, set: setLaunchAtLogin))
             }
 
-            Section("保持唤醒") {
-                Toggle(isOn: $preferences.awakeAllowsDisplaySleep) {
-                    SettingLabel(
-                        "允许显示器关闭",
-                        info: "打开后只阻止电脑进入睡眠，显示器仍按系统设置熄灭，适合挂着下载或跑任务。下次开启保持唤醒时生效。"
-                    )
-                }
+            SettingsGroup("保持唤醒") {
+                ToggleRow(
+                    "允许显示器关闭",
+                    info: "打开后只阻止电脑进入睡眠，显示器仍按系统设置熄灭，适合挂着下载或跑任务。下次开启保持唤醒时生效。",
+                    isOn: $preferences.awakeAllowsDisplaySleep
+                )
             }
 
-            Section("关于") {
-                LabeledContent("版本", value: Self.versionText)
+            SettingsGroup("关于") {
+                SettingsRow {
+                    SettingLabel("版本")
+                } control: {
+                    Text(Self.versionText)
+                        .font(Theme.bodyFont)
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.inkSecondary)
+                }
             }
         }
     }
@@ -83,57 +87,68 @@ struct GitSettingsView: View {
 
     var body: some View {
         SettingsPage {
-            Section {
+            SettingsGroup("扫描文件夹") {
                 if preferences.scanFolders.isEmpty {
-                    Text("还没有添加文件夹")
-                        .foregroundStyle(.secondary)
+                    SettingsRow {
+                        Text("还没有添加文件夹")
+                            .font(Theme.bodyFont)
+                            .foregroundStyle(Theme.inkSecondary)
+                    } control: {
+                        EmptyView()
+                    }
                 }
                 ForEach(preferences.scanFolders, id: \.self) { folder in
+                    if folder != preferences.scanFolders.first { RowDivider() }
                     PathRow(path: folder, symbol: "folder") {
                         Button {
                             preferences.scanFolders.removeAll { $0 == folder }
                         } label: {
                             Image(systemName: "minus.circle.fill")
-                                .foregroundStyle(.secondary)
+                                .font(.system(size: 15))
+                                .foregroundStyle(Theme.inkTertiary)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.pressable)
                         .help("移除")
+                        .accessibilityLabel("移除")
                     }
                 }
-            } header: {
-                Text("扫描文件夹")
             } footer: {
-                HStack {
+                HStack(spacing: 12) {
                     Text("查找这些文件夹下 \(RepoScanner.maxDepth) 层以内的仓库，当前共 \(store.repos.count) 个。")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .font(Theme.captionFont)
+                        .foregroundStyle(Theme.inkSecondary)
                     Spacer()
                     Button("添加文件夹…", action: addFolder)
+                        .buttonStyle(PillButtonStyle(kind: .outlined))
                 }
-                .padding(.top, 4)
             }
 
-            Section("自动获取") {
-                Picker(selection: $preferences.autoFetchMinutes) {
-                    ForEach(Preferences.autoFetchChoices, id: \.self) { minutes in
-                        Text(minutes == 0 ? "关闭" : "每 \(minutes) 分钟").tag(minutes)
-                    }
-                } label: {
+            SettingsGroup("自动获取") {
+                SettingsRow {
                     SettingLabel(
                         "后台获取远端更新",
                         info: "定期在后台运行 git fetch，让“落后”状态及时亮灯。只更新远端跟踪分支，不改动工作区和本地分支。"
                     )
+                } control: {
+                    Picker("后台获取远端更新", selection: $preferences.autoFetchMinutes) {
+                        ForEach(Preferences.autoFetchChoices, id: \.self) { minutes in
+                            Text(minutes == 0 ? "关闭" : "每 \(minutes) 分钟").tag(minutes)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
                 }
             }
 
             if !preferences.hiddenRepos.isEmpty {
-                Section("已隐藏的仓库") {
+                SettingsGroup("已隐藏的仓库") {
                     ForEach(preferences.hiddenRepos, id: \.self) { path in
+                        if path != preferences.hiddenRepos.first { RowDivider() }
                         PathRow(path: path, symbol: "eye.slash") {
                             Button("恢复显示") {
                                 preferences.hiddenRepos.removeAll { $0 == path }
                             }
-                            .controlSize(.small)
+                            .buttonStyle(LinkButtonStyle())
                         }
                     }
                 }
@@ -161,14 +176,19 @@ private struct PathRow<Trailing: View>: View {
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: symbol)
-                .foregroundStyle(.secondary)
-                .frame(width: 18)
-            Text((path as NSString).abbreviatingWithTildeInPath)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer()
+        SettingsRow {
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.system(size: 14))
+                    .foregroundStyle(Theme.inkSecondary)
+                    .frame(width: 20)
+                Text((path as NSString).abbreviatingWithTildeInPath)
+                    .font(Theme.bodyFont)
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        } control: {
             trailing
         }
         .help(path)
@@ -183,19 +203,25 @@ struct ShortcutSettingsView: View {
 
     var body: some View {
         SettingsPage {
-            Section("废纸篓") {
-                Toggle(isOn: $trashHotKey.isEnabled) {
-                    SettingLabel("用快捷键清空废纸篓", info: "在任何应用里按下快捷键，由访达清空废纸篓。第一次使用时系统会询问是否允许 Satchel 控制访达。")
-                }
-                LabeledContent {
-                    ShortcutRecorder(hotKey: trashHotKey)
-                } label: {
+            SettingsGroup("废纸篓") {
+                ToggleRow(
+                    "用快捷键清空废纸篓",
+                    info: "在任何应用里按下快捷键，由访达清空废纸篓。第一次使用时系统会询问是否允许 Satchel 控制访达。",
+                    isOn: $trashHotKey.isEnabled
+                )
+                RowDivider()
+                SettingsRow {
                     SettingLabel("快捷键")
+                } control: {
+                    ShortcutRecorder(hotKey: trashHotKey)
                 }
                 .disabled(!trashHotKey.isEnabled)
-                Toggle(isOn: $preferences.confirmEmptyTrash) {
-                    SettingLabel("清空前确认", subtitle: "关闭时按下快捷键立即清空，项目会被永久删除。")
-                }
+                RowDivider()
+                ToggleRow(
+                    "清空前确认",
+                    subtitle: "关闭时按下快捷键立即清空，项目会被永久删除。",
+                    isOn: $preferences.confirmEmptyTrash
+                )
             }
         }
     }
@@ -203,27 +229,129 @@ struct ShortcutSettingsView: View {
 
 // MARK: - 共用组件
 
-/// 统一的分组表单页：固定宽度、高度随内容，菜单式选择器、开关式 Toggle。
+/// 统一的设置页：羊皮纸灰底，固定宽度、高度随内容，分组之间只用留白隔开。
 private struct SettingsPage<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        Form { content }
-            .formStyle(.grouped)
-            .pickerStyle(.menu)
-            .toggleStyle(.switch)
-            .scrollDisabled(true)
-            .frame(width: 520)
+        VStack(alignment: .leading, spacing: 24) { content }
+            .padding(.horizontal, 24)
+            .padding(.top, 20)
+            .padding(.bottom, 24)
+            .frame(width: 520, alignment: .topLeading)
             .fixedSize(horizontal: false, vertical: true)
+            .background(Theme.parchment)
+            .toggleStyle(.switch)
+            .pickerStyle(.menu)
+            .tint(Theme.accent)
     }
 }
 
-/// 设置项标题：可带 ⓘ 说明气泡、常驻副标题或红色错误提示。
+/// 一组设置：组标题 + 白色卡片（18pt 圆角、1pt 细描边、无阴影，对应 Apple 商店页的 utility card）+ 可选的组脚注。
+private struct SettingsGroup<Content: View, Footer: View>: View {
+    let title: String
+    let content: Content
+    let footer: Footer
+
+    init(_ title: String, @ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer) {
+        self.title = title
+        self.content = content()
+        self.footer = footer()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.ink)
+                .padding(.leading, 4)
+
+            VStack(spacing: 0) { content }
+                .frame(maxWidth: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                        .fill(Theme.card)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                        .strokeBorder(Theme.hairline, lineWidth: 1)
+                )
+
+            if !(footer is EmptyView) {
+                footer
+                    .padding(.horizontal, 4)
+                    .padding(.top, 2)
+            }
+        }
+    }
+}
+
+extension SettingsGroup where Footer == EmptyView {
+    init(_ title: String, @ViewBuilder content: () -> Content) {
+        self.init(title, content: content, footer: { EmptyView() })
+    }
+}
+
+/// 卡片里的一行：左侧标题，右侧控件；最小高度 44pt。
+private struct SettingsRow<Label: View, Control: View>: View {
+    @ViewBuilder var label: Label
+    @ViewBuilder var control: Control
+
+    var body: some View {
+        HStack(spacing: 12) {
+            label
+                .frame(maxWidth: .infinity, alignment: .leading)
+            control
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .frame(minHeight: 44)
+    }
+}
+
+/// 开关行：只有开关本身响应点击，旁边的文字不绑定切换，避免误触；无障碍名称取标题。
+private struct ToggleRow: View {
+    let title: String
+    var info: String?
+    var subtitle: String?
+    var error: String?
+    @Binding var isOn: Bool
+
+    init(_ title: String, info: String? = nil, subtitle: String? = nil, error: String? = nil, isOn: Binding<Bool>) {
+        self.title = title
+        self.info = info
+        self.subtitle = subtitle
+        self.error = error
+        self._isOn = isOn
+    }
+
+    var body: some View {
+        SettingsRow {
+            SettingLabel(title, info: info, subtitle: subtitle, error: error)
+        } control: {
+            Toggle(title, isOn: $isOn)
+                .labelsHidden()
+        }
+    }
+}
+
+/// 卡片内行与行之间的细线，左侧与文字对齐留出 16pt。
+private struct RowDivider: View {
+    var body: some View {
+        Theme.hairline
+            .frame(height: 1)
+            .padding(.leading, 16)
+    }
+}
+
+/// 设置项标题：可带 ⓘ 说明气泡、常驻副标题或错误提示。禁用时整体变淡。
 private struct SettingLabel: View {
     let title: String
     var info: String?
     var subtitle: String?
     var error: String?
+
+    @Environment(\.isEnabled) private var isEnabled
 
     init(_ title: String, info: String? = nil, subtitle: String? = nil, error: String? = nil) {
         self.title = title
@@ -236,18 +364,20 @@ private struct SettingLabel: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 Text(title)
+                    .font(Theme.bodyFont)
+                    .foregroundStyle(isEnabled ? Theme.ink : Theme.inkTertiary)
                 if let info { InfoButton(text: info) }
             }
             if let subtitle {
                 Text(subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .font(Theme.captionFont)
+                    .foregroundStyle(Theme.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let error {
                 Text(error)
-                    .font(.subheadline)
-                    .foregroundStyle(.red)
+                    .font(Theme.captionFont)
+                    .foregroundStyle(Theme.alert)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -264,17 +394,18 @@ private struct InfoButton: View {
             isPresented.toggle()
         } label: {
             Image(systemName: "info.circle.fill")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.inkTertiary)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressable)
         .help(text)
         .accessibilityLabel("说明")
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
             Text(text)
-                .font(.callout)
+                .font(Theme.calloutFont)
+                .foregroundStyle(Theme.ink)
                 .frame(width: 240, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(12)
+                .padding(14)
         }
     }
 }

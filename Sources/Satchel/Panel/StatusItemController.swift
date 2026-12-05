@@ -98,11 +98,14 @@ final class StatusItemController: NSObject {
 
     private func updateButton() {
         guard let button = statusItem.button else { return }
-        // 保持唤醒时换成咖啡杯，和 Amphetamine 一样一眼能看出电脑不会休眠。
-        let symbol = keepAwake.isActive ? "cup.and.saucer.fill" : "arrow.triangle.branch"
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Satchel")
-        image?.isTemplate = true
-        button.image = image
+        // 平时是和应用图标同造型的挎包；保持唤醒时换成咖啡杯，和 Amphetamine 一样一眼能看出电脑不会休眠。
+        if keepAwake.isActive {
+            let image = NSImage(systemSymbolName: "cup.and.saucer.fill", accessibilityDescription: "Satchel：保持唤醒中")
+            image?.isTemplate = true
+            button.image = image
+        } else {
+            button.image = SatchelGlyph.image
+        }
 
         let light = store.overallLight
         dot.isHidden = light.nsColor == nil
