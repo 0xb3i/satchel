@@ -32,7 +32,8 @@ final class SettingsWindowController {
     private func makeWindow() -> NSWindow {
         let tabs = SettingsTabViewController()
         tabs.tabStyle = .toolbar
-        tabs.transitionOptions = [.crossfade, .allowUserInteraction]
+        // 不用交叉淡入、窗口也不做尺寸动画：AppKit 的内容视图贴着窗口底边，动画缩放窗口时旧页面会先上下滑一截再淡出，像多了一段动效。
+        tabs.transitionOptions = [.allowUserInteraction]
         for tab in SettingsTab.allCases {
             let page = makePage(for: tab)
             page.title = tab.title
@@ -53,7 +54,7 @@ final class SettingsWindowController {
         window.contentViewController = tabs
         window.toolbarStyle = .preference
         window.isReleasedWhenClosed = false
-        tabs.fitWindowToSelectedTab(animated: false)
+        tabs.fitWindowToSelectedTab()
         window.center()
         return window
     }
@@ -81,15 +82,15 @@ final class SettingsWindowController {
 private final class SettingsTabViewController: NSTabViewController {
     override func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
         super.tabView(tabView, didSelect: tabViewItem)
-        fitWindowToSelectedTab(animated: view.window?.isVisible == true)
+        fitWindowToSelectedTab()
     }
 
     override func preferredContentSizeDidChange(for viewController: NSViewController) {
         guard viewController === selectedPage else { return }
-        fitWindowToSelectedTab(animated: true)
+        fitWindowToSelectedTab()
     }
 
-    func fitWindowToSelectedTab(animated: Bool) {
+    func fitWindowToSelectedTab() {
         guard let window = view.window, let page = selectedPage else { return }
         window.title = page.title ?? ""
         var size = page.preferredContentSize
@@ -99,7 +100,7 @@ private final class SettingsTabViewController: NSTabViewController {
         var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
         frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
         if frame.size == window.frame.size { return }
-        window.setFrame(frame, display: true, animate: animated)
+        window.setFrame(frame, display: true)
     }
 
     private var selectedPage: NSViewController? {

@@ -17,6 +17,20 @@ final class StatusItemController: NSObject {
     private var subscriptions = Set<AnyCancellable>()
     /// 面板打开期间监听其他应用里的点击：无 Dock 图标的应用里，.transient 弹出框点外面不一定会关。
     private var outsideClickMonitor: Any?
+    /// 面板挂在这个透明小窗上，而不是直接挂在菜单栏按钮上。iBar 这类菜单栏管理工具会把收起的图标推到屏幕左侧外，
+    /// 从它的浮条点开后按钮随即被推走，直接挂在按钮上的面板会跟着跑到屏幕最左边。
+    private lazy var anchorWindow: NSPanel = {
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 1, height: 1), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.level = .statusBar
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+        return panel
+    }()
+    /// 点菜单栏按钮时，transient 面板会先因“点在外面”关掉，按钮动作再把它打开；记下关闭时间来识别这次点击是想关掉面板。
+    private var lastCloseDate = Date.distantPast
 
     init(store: RepoStore, keepAwake: KeepAwake, trashHotKey: GlobalHotKey, emptyTrash: @escaping () -> Void, openSettings: @escaping () -> Void) {
         self.store = store
@@ -68,6 +82,8 @@ final class StatusItemController: NSObject {
         let hosting = NSHostingController(rootView: panel)
         hosting.sizingOptions = [.preferredContentSize]
         popover.contentViewController = hosting
+        // 内容（含不透明底色）延伸到箭头里，箭头不再单独透出身后的颜色。
+        if #available(macOS 14.0, *) { popover.hasFullSizeContent = true }
         popover.behavior = .transient
         popover.animates = true
         popover.delegate = self
@@ -118,13 +134,27 @@ final class StatusItemController: NSObject {
             popover.performClose(nil)
             return
         }
+        if Date().timeIntervalSince(lastCloseDate) < 0.3 { return }
         store.refreshIfStale()
         NSApp.activate(ignoringOtherApps: true)
+        anchorWindow.setFrame(anchorRect(for: button), display: false)
+        anchorWindow.orderFrontRegardless()
+        guard let anchorView = anchorWindow.contentView else { return }
         popover.animates = true
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        popover.show(relativeTo: anchorView.bounds, of: anchorView, preferredEdge: .minY)
         outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
             MainActor.assumeIsolated { self?.popover.performClose(nil) }
         }
+    }
+
+    /// 按钮在屏幕内就对准按钮；被菜单栏管理工具推到屏幕外时（从它的浮条里点开），改为对准鼠标所在的图标。
+    private func anchorRect(for button: NSStatusBarButton) -> NSRect {
+        if let window = button.window {
+            let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
+            if NSScreen.screens.contains(where: { $0.frame.contains(frame) }) { return frame }
+        }
+        let mouse = NSEvent.mouseLocation
+        return NSRect(x: mouse.x - 11, y: mouse.y - 11, width: 22, height: 22)
     }
 
     private func removeOutsideClickMonitor() {
@@ -156,6 +186,10 @@ extension StatusItemController: NSPopoverDelegate {
     }
 
     nonisolated func popoverDidClose(_ notification: Notification) {
-        MainActor.assumeIsolated { removeOutsideClickMonitor() }
+        MainActor.assumeIsolated {
+            removeOutsideClickMonitor()
+            anchorWindow.orderOut(nil)
+            lastCloseDate = Date()
+        }
     }
 }

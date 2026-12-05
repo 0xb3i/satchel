@@ -23,20 +23,17 @@ struct PanelView: View {
     @StateObject private var hover = HoverTracker()
 
     private static let width: CGFloat = 340
-    private static let rowHeight: CGFloat = 30
-    private static let maxListHeight: CGFloat = 30 * 12
+    private static let rowHeight: CGFloat = 32
+    private static let rowSpacing: CGFloat = 2
+    private static let maxListHeight: CGFloat = 34 * 11
 
     var body: some View {
         VStack(spacing: 0) {
             header
                 .padding(.horizontal, 16)
-                .padding(.top, 14)
-                .padding(.bottom, 6)
+                .padding(.top, 12)
+                .padding(.bottom, 4)
 
-            sectionHeader
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-                .padding(.bottom, 2)
             repoList
                 .padding(.horizontal, 8)
                 .padding(.bottom, 6)
@@ -69,41 +66,19 @@ struct PanelView: View {
             .padding(.vertical, 6)
         }
         .frame(width: Self.width)
+        // 铺不透明的窗口底色：弹出框默认是半透明材质，身后窗口的颜色会透上来，面板底色和文字对比随背景忽深忽浅。
+        .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
         .environmentObject(hover)
         .onAppear { hover.reset() }
     }
 
     // MARK: - 顶部
 
+    /// 不再放应用名大标题：菜单栏图标已经标识了应用，面板只有仓库一个主分组，直接以“仓库”为标题，批量操作和刷新放在同一行右侧。
     private var header: some View {
-        HStack(spacing: 6) {
-            Text("Satchel")
-                .font(.system(size: 17, weight: .bold))
-            Spacer()
-            if store.isFetchingAll || store.isSyncingAll {
-                Text(store.isSyncingAll ? "同步中…" : "获取中…")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.tertiary)
-            } else if let lastFetch = store.lastFetch {
-                TimelineView(.periodic(from: .now, by: 30)) { context in
-                    Text(Self.relative(lastFetch, now: context.date))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.tertiary)
-                }
-            }
-            IconButton(symbol: "arrow.clockwise", size: 12, help: fetchHelp) {
-                Task { await store.fetchAll() }
-            }
-            .disabled(store.isFetchingAll || store.isSyncingAll)
-        }
-    }
-
-    // MARK: - 仓库
-
-    private var sectionHeader: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             Text("仓库")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 15, weight: .semibold))
             Spacer()
             if store.pendingSyncCount > 0 {
                 QuietTextButton(
@@ -112,11 +87,33 @@ struct PanelView: View {
                 ) {
                     Task { await store.syncAll() }
                 }
-                .disabled(store.isSyncingAll)
+                .disabled(store.isSyncingAll || store.isCommittingAll)
+            }
+            if store.pendingCommitCount > 0 {
+                let count = store.pendingCommitCount
+                QuietTextButton(
+                    title: count > 1 ? "全部提交" : "一键提交",
+                    help: "按各自改动文件名生成默认说明并提交全部 \(count) 个仓库"
+                ) {
+                    Task { await store.commitAll() }
+                }
+                .disabled(store.isCommittingAll || store.isSyncingAll)
+            }
+            if store.isFetchingAll || store.isSyncingAll || store.isCommittingAll {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(width: 22, height: 22)
+                    .help(store.isCommittingAll ? "提交中…" : store.isSyncingAll ? "同步中…" : "获取中…")
+            } else {
+                IconButton(symbol: "arrow.clockwise", size: 13, help: fetchHelp) {
+                    Task { await store.fetchAll() }
+                }
             }
         }
-        .frame(height: 24)
+        .frame(height: 28)
     }
+
+    // MARK: - 仓库
 
     private var fetchHelp: String {
         var text = "全部获取：检查所有仓库的远端更新（git fetch），不改动本地文件"
@@ -147,7 +144,7 @@ struct PanelView: View {
                 archivedCount: archived.count
             )
             ScrollView {
-                VStack(spacing: 0) {
+                VStack(spacing: Self.rowSpacing) {
                     if active.isEmpty {
                         AllSyncedRow(
                             syncedCount: synced.count,
@@ -166,15 +163,11 @@ struct PanelView: View {
                         ForEach(remoteExceptions) { repo in
                             repoRow(repo)
                         }
-                        if !remoteExceptions.isEmpty && !localOnly.isEmpty {
-                            subtleDivider
-                        }
                         ForEach(localOnly) { repo in
                             repoRow(repo)
                         }
                         if !archived.isEmpty {
-                            subtleDivider
-                            // 不加动画：弹出框会跟着内容改变高度，两套动画叠在一起会让内容先滑动再落位。
+                            // 不加分割线和动画：避免和底部分割线夹成双线，也避免弹出框缩放抖动。
                             ArchiveFoldRow(
                                 syncedCount: synced.count,
                                 noRemoteCount: noRemote.count,
@@ -220,28 +213,20 @@ struct PanelView: View {
         )
     }
 
-    private var subtleDivider: some View {
-        Divider()
-            .opacity(0.45)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-    }
-
     private func estimatedListHeight(active: [Repo], hasRemoteAndLocal: Bool, archivedCount: Int) -> CGFloat {
+        let step = Self.rowHeight + Self.rowSpacing
         if active.isEmpty {
-            let expandedHeight = showsArchived ? CGFloat(archivedCount) * Self.rowHeight : 0
-            return 42 + expandedHeight
+            let expandedHeight = showsArchived ? CGFloat(archivedCount) * step : 0
+            return Self.rowHeight + expandedHeight
         }
-        var height = CGFloat(active.count) * Self.rowHeight
-        if hasRemoteAndLocal { height += 7 }
-        for repo in active {
-            if repo.error != nil { height += 20 }
-            if editingCommitID == repo.id { height += 34 }
+        var height = CGFloat(active.count) * step - Self.rowSpacing
+        for repo in active where editingCommitID == repo.id {
+            height += 34
         }
         if archivedCount > 0 {
-            height += 7 + Self.rowHeight
+            height += Self.rowSpacing + Self.rowHeight
             if showsArchived {
-                height += CGFloat(archivedCount) * Self.rowHeight
+                height += CGFloat(archivedCount) * step
             }
         }
         return height
@@ -348,31 +333,40 @@ private struct RepoRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                Button(action: openInTerminal) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(repo.name)
-                            .font(.system(size: 13))
-                            .foregroundStyle(isDimmed ? .secondary : .primary)
-                            .lineLimit(1)
-                        if !isDimmed, let branch = repo.status?.branch, !(repo.status?.isDefaultBranch ?? true) {
-                            Text(branch)
-                                .font(.system(size: 11))
-                                .foregroundStyle(.tertiary)
+            // 左侧是各仓库自己的项目图标（没有就用首字母方块），和下方菜单行共用同一条图标列与文字起点。
+            HStack(spacing: 10) {
+                RepoIconView(url: repo.url, name: repo.name, isDimmed: isDimmed)
+
+                HStack(spacing: 4) {
+                    Button(action: openInTerminal) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            // 仓库名多为小写英文，常规字重在中文菜单旁显得单薄，用中等字重。
+                            Text(repo.name)
+                                .font(.system(size: 13, weight: isDimmed ? .regular : .medium))
+                                .foregroundStyle(isDimmed ? .secondary : .primary)
                                 .lineLimit(1)
-                                .truncationMode(.tail)
+                            if !isDimmed, let branch = repo.status?.branch, !(repo.status?.isDefaultBranch ?? true) {
+                                Text(branch)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.tertiary)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
                         }
-                        Spacer(minLength: 4)
+                        .frame(maxHeight: .infinity)
+                        .contentShape(Rectangle())
                     }
-                    .frame(maxHeight: .infinity)
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+
+                    Spacer(minLength: 4)
+                        .contentShape(Rectangle())
+                        .onTapGesture(perform: openInTerminal)
                 }
-                .buttonStyle(.plain)
 
                 trailing
             }
             .padding(.horizontal, 8)
-            .frame(height: 30)
+            .frame(height: 32)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(isHovered ? Color.primary.opacity(0.07) : .clear)
@@ -380,19 +374,10 @@ private struct RepoRow: View {
             .contentShape(Rectangle())
             .onHover { hover.update(hoverID, hovering: $0) }
 
-            if let error = repo.error {
-                Text(error)
-                    .font(.system(size: 11))
-                    .foregroundStyle(StatusLight.red.color)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 4)
-            }
-
             if isEditingCommit {
                 customCommitBar
-                    .padding(.horizontal, 8)
+                    .padding(.leading, 38)
+                    .padding(.trailing, 8)
                     .padding(.top, 2)
                     .padding(.bottom, 6)
             }
@@ -406,9 +391,9 @@ private struct RepoRow: View {
         if repo.activity != nil {
             ProgressView().controlSize(.mini)
         } else if isHovered {
-            HStack(spacing: 2) {
-                IconButton(symbol: "terminal", size: 11, help: "在终端中打开", action: openInTerminal)
-                IconButton(symbol: "folder", size: 11, help: "在访达中显示", action: showInFinder)
+            HStack(spacing: 6) {
+                IconButton(symbol: "folder", size: 13, help: "在访达中显示", action: showInFinder)
+                IconButton(symbol: "terminal", size: 13, help: "在终端中打开", action: openInTerminal)
                 primaryHoverAction
             }
         } else {
@@ -419,17 +404,22 @@ private struct RepoRow: View {
     @ViewBuilder
     private var primaryHoverAction: some View {
         if let action = repo.syncAction {
-            QuietTextButton(
-                title: action.title,
-                tint: action == .pull ? StatusLight.red.color : nil,
+            IconButton(
+                symbol: action == .pull ? "icloud.and.arrow.down" : "icloud.and.arrow.up",
+                size: 14,
+                emphasized: true,
                 help: action == .pull ? "快进拉取远端的新提交" : "推送本地提交"
             ) {
                 Task { await store.sync(repo.id) }
             }
         } else if repo.canCommit {
             let defaultMsg = repo.status?.defaultCommitMessage ?? "更新"
-            QuietTextButton(
-                title: "提交",
+            // 有远端时提交会被 post-commit hook 推上去，用“上传到云”；没有远端只能本地保存，用托盘存入。
+            let hasRemote = repo.status?.upstream != nil && !(repo.status?.upstreamGone ?? true)
+            IconButton(
+                symbol: hasRemote ? "icloud.and.arrow.up" : "tray.and.arrow.down",
+                size: 14,
+                emphasized: true,
                 help: "一键提交（\(defaultMsg)）；按住 ⌥ 点击可自定义说明"
             ) {
                 if NSEvent.modifierFlags.contains(.option) {
@@ -439,9 +429,10 @@ private struct RepoRow: View {
                 }
             }
         } else if repo.error != nil, repo.status?.upstream != nil {
-            QuietTextButton(
-                title: "重试",
-                tint: StatusLight.red.color,
+            IconButton(
+                symbol: "arrow.clockwise",
+                size: 13,
+                emphasized: true,
                 help: "重新获取远端状态"
             ) {
                 Task { await store.fetch(repo.id) }
@@ -509,7 +500,7 @@ private struct RepoRow: View {
     }
 
     private var tooltip: String {
-        var lines = [repo.detail, (repo.url.path as NSString).abbreviatingWithTildeInPath]
+        var lines = [repo.detail, (repo.url.path as NSString).abbreviatingWithTildeInPath, "点击在终端中打开"]
         if let upstream = repo.status?.upstream { lines.append("上游：\(upstream)") }
         if let lastFetch = repo.lastFetch {
             lines.append("上次获取：\(lastFetch.formatted(date: .abbreviated, time: .shortened))")
@@ -518,79 +509,70 @@ private struct RepoRow: View {
     }
 }
 
-/// 右侧状态：无边框、无胶囊。仅本地改动用中性灰点，远端落后用砖红箭头，漏推用收敛琥珀箭头。
+/// 右侧状态尽量轻：本地改动只写灰色纯数字（同提醒事项侧栏计数），远端领先/落后用 ↑↓ + 数字，
+/// 没有数字的异常（出错、远端已删、无远端）只放一枚小号柔和色图标；具体含义见整行悬停提示。
 private struct RepoStatusView: View {
     let repo: Repo
 
     var body: some View {
         HStack(spacing: 10) {
             if let status = repo.status {
-                if status.changes > 0 {
-                    Token(
-                        symbol: "circle.fill",
-                        symbolSize: 5,
-                        value: status.changes,
-                        symbolTint: StatusLight.dirty.color
-                    )
-                }
                 if status.upstreamGone {
-                    Text("远端已删")
-                        .font(.system(size: 11))
-                        .foregroundStyle(StatusLight.yellow.color)
+                    StatusIcon(symbol: "exclamationmark.icloud", tint: StatusLight.yellow.color)
                 } else if status.branch == nil || status.upstream == nil {
-                    Image(systemName: "icloud.slash")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
+                    StatusIcon(symbol: "icloud.slash")
                 } else {
-                    if status.ahead > 0 {
-                        Token(
-                            symbol: "arrow.up",
-                            symbolSize: 10,
-                            value: status.ahead,
-                            symbolTint: StatusLight.yellow.color
-                        )
-                    }
                     if status.behind > 0 {
-                        Token(
-                            symbol: "arrow.down",
-                            symbolSize: 10,
-                            value: status.behind,
-                            symbolTint: StatusLight.red.color,
-                            emphasizeValue: true
-                        )
+                        ArrowCount(symbol: "arrow.down", value: status.behind, tint: StatusLight.red.color)
                     }
+                    if status.ahead > 0 {
+                        ArrowCount(symbol: "arrow.up", value: status.ahead, tint: StatusLight.yellow.color)
+                    }
+                }
+                if status.changes > 0 {
+                    Text("\(status.changes)")
+                        .font(.system(size: 13))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
                 }
             }
             if repo.error != nil {
-                Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(StatusLight.red.color)
+                StatusIcon(symbol: "exclamationmark.triangle", tint: StatusLight.red.color)
             }
         }
     }
 
-    private struct Token: View {
+    private struct StatusIcon: View {
         let symbol: String
-        let symbolSize: CGFloat
-        let value: Int
-        var symbolTint: Color?
-        var emphasizeValue = false
+        var tint: Color?
 
         var body: some View {
-            HStack(spacing: 3.5) {
+            Image(systemName: symbol)
+                .font(.system(size: 12))
+                .foregroundStyle(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.tertiary))
+        }
+    }
+
+    private struct ArrowCount: View {
+        let symbol: String
+        let value: Int
+        let tint: Color
+
+        var body: some View {
+            HStack(spacing: 2) {
                 Image(systemName: symbol)
-                    .font(.system(size: symbolSize, weight: .bold))
-                    .foregroundStyle(symbolTint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.secondary))
+                    .font(.system(size: 10, weight: .semibold))
                 Text("\(value)")
-                    .font(.system(size: 12, weight: emphasizeValue ? .medium : .regular))
+                    .font(.system(size: 13))
                     .monospacedDigit()
-                    .foregroundStyle(emphasizeValue ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
             }
+            .foregroundStyle(tint)
         }
     }
 }
 
-/// 折叠的已归档行（已同步 / 无远端）：点击展开或收起。
+/// 折叠的已归档行当作分组标题：从图标列左缘起排（比仓库名外凸一级），较小的半粗灰字，披露箭头紧跟文字，
+/// 和 Finder 侧栏的分组标题一致，一眼看出它统领下面展开的仓库，而不是又一个仓库。
 private struct ArchiveFoldRow: View {
     let syncedCount: Int
     let noRemoteCount: Int
@@ -602,38 +584,18 @@ private struct ArchiveFoldRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) {
-                if syncedCount > 0 {
-                    Text("已同步")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.secondary)
-                    Text("\(syncedCount)")
-                        .font(.system(size: 12.5))
-                        .monospacedDigit()
-                        .foregroundStyle(.tertiary)
-                }
-                if syncedCount > 0 && noRemoteCount > 0 {
-                    Text("/")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.quaternary)
-                }
-                if noRemoteCount > 0 {
-                    Text("无远端")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.secondary)
-                    Text("\(noRemoteCount)")
-                        .font(.system(size: 12.5))
-                        .monospacedDigit()
-                        .foregroundStyle(.tertiary)
-                }
-                Spacer(minLength: 0)
+            HStack(spacing: 12) {
+                if syncedCount > 0 { CountLabel(title: "已同步", count: syncedCount) }
+                if noRemoteCount > 0 { CountLabel(title: "无远端", count: noRemoteCount) }
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(.tertiary)
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .padding(.leading, -6)
+                Spacer(minLength: 0)
             }
             .padding(.horizontal, 8)
-            .frame(height: 30)
+            .frame(height: 32)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(isHovered ? Color.primary.opacity(0.07) : .clear)
@@ -645,7 +607,7 @@ private struct ArchiveFoldRow: View {
     }
 }
 
-/// 所有仓库都已干净时的收口行：柔和绿勾确认，点击仍可展开全部仓库。
+/// 所有仓库都干净时的单行收口：绿勾占图标列、文字与仓库名对齐，右侧是仓库数，点击展开全部。
 private struct AllSyncedRow: View {
     let syncedCount: Int
     let noRemoteCount: Int
@@ -657,29 +619,25 @@ private struct AllSyncedRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 10, weight: .bold))
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 15))
                     .foregroundStyle(StatusLight.green.color)
-                    .frame(width: 20, height: 20)
-                    .background(Circle().fill(StatusLight.green.color.opacity(0.12)))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("全部仓库已同步")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.primary)
-                    Text(subtitle)
-                        .font(.system(size: 11))
-                        .monospacedDigit()
-                        .foregroundStyle(.tertiary)
-                }
+                    .frame(width: 20)
+                Text(noRemoteCount > 0 && syncedCount == 0 ? "没有需要处理的仓库" : "全部已同步")
+                    .font(.system(size: 13))
                 Spacer(minLength: 0)
+                Text("\(syncedCount + noRemoteCount)")
+                    .font(.system(size: 12))
+                    .monospacedDigit()
+                    .foregroundStyle(.tertiary)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.tertiary)
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
             }
             .padding(.horizontal, 8)
-            .frame(height: 42)
+            .frame(height: 32)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(isHovered ? Color.primary.opacity(0.07) : .clear)
@@ -687,17 +645,26 @@ private struct AllSyncedRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help(noRemoteCount > 0 ? "已同步 \(syncedCount) 个，无远端 \(noRemoteCount) 个" : "共 \(syncedCount) 个仓库")
         .onHover { hover.update(hoverID, hovering: $0) }
     }
+}
 
-    private var subtitle: String {
-        if syncedCount > 0 && noRemoteCount > 0 {
-            return "已同步 \(syncedCount) / 无远端 \(noRemoteCount)"
-        } else if syncedCount > 0 {
-            return "共 \(syncedCount) 个仓库"
-        } else {
-            return "无远端 \(noRemoteCount)"
+/// 分组标题里的“已同步 4”：半粗灰色名称 + 更淡的数字。
+private struct CountLabel: View {
+    let title: String
+    let count: Int
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(title)
+                .fontWeight(.semibold)
+                .foregroundStyle(.secondary)
+            Text("\(count)")
+                .monospacedDigit()
+                .foregroundStyle(.tertiary)
         }
+        .font(.system(size: 12))
     }
 }
 
@@ -711,7 +678,7 @@ extension StatusLight {
         case .green: return Self.adaptive(light: 0x2F9E5B, dark: 0x4CC38A)
         case .dirty: return Self.adaptive(light: 0x8E8E93, dark: 0x98989D)
         case .yellow: return Self.adaptive(light: 0xC98A1B, dark: 0xE8B04B)
-        case .red: return Self.adaptive(light: 0xB85A55, dark: 0xE07A72)
+        case .red: return Self.adaptive(light: 0xB07470, dark: 0xD48C86)
         }
     }
 
@@ -734,10 +701,14 @@ extension StatusLight {
 
 // MARK: - 小组件
 
-/// 纯图标按钮：无边框、平时无底色，悬停加深并出现浅灰底。
+/// 纯图标按钮：无边框、平时无底色，只在指针停在图标上时出现浅底；默认次要灰（导航），emphasized 为主文字色（写操作）。
+/// 不用更淡的三级灰：在行悬停底色上会像禁用。线宽统一中等字重，细线图标在浅灰底上发虚。
 private struct IconButton: View {
     let symbol: String
     let size: CGFloat
+    var weight: Font.Weight = .medium
+    var tint: Color? = nil
+    var emphasized = false
     let help: String
     let action: () -> Void
 
@@ -747,9 +718,9 @@ private struct IconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: size, weight: .medium))
+                .font(.system(size: size, weight: weight))
                 .frame(width: 22, height: 22)
-                .foregroundStyle(isHovered ? .primary : .secondary)
+                .foregroundStyle(foreground)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(Color.primary.opacity(isHovered ? 0.09 : 0))
@@ -760,6 +731,12 @@ private struct IconButton: View {
         .opacity(isEnabled ? 1 : 0.4)
         .onHover { isHovered = $0 }
         .help(help)
+    }
+
+    private var foreground: AnyShapeStyle {
+        if let tint { return AnyShapeStyle(tint) }
+        if isHovered || emphasized { return AnyShapeStyle(.primary) }
+        return AnyShapeStyle(.secondary)
     }
 }
 

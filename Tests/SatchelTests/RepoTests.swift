@@ -112,3 +112,29 @@ final class RepoScannerTests: XCTestCase {
         XCTAssertEqual(RepoScanner.scan(roots: [root]).count, 1)
     }
 }
+
+final class GitErrorTests: XCTestCase {
+    func testTransientNetworkFailuresAreRetried() {
+        let transient = [
+            "fatal: unable to access 'https://github.com/a/b.git/': LibreSSL SSL_connect: SSL_ERROR_SYSCALL in connection to github.com:443",
+            "fatal: unable to access 'https://github.com/a/b.git/': Could not resolve host: github.com",
+            "fatal: unable to access 'https://github.com/a/b.git/': Failed to connect to github.com port 443 after 75000 ms: Couldn't connect to server",
+            "error: RPC failed; curl 16 Error in the HTTP2 framing layer",
+        ]
+        for message in transient {
+            XCTAssertTrue(GitError(message).isTransientNetworkFailure, message)
+        }
+    }
+
+    func testRealProblemsAreNotRetried() {
+        let permanent = [
+            "fatal: Authentication failed for 'https://github.com/a/b.git/'",
+            "fatal: repository 'https://github.com/a/b.git/' not found",
+            "fatal: Not possible to fast-forward, aborting.",
+            "error: failed to push some refs to 'https://github.com/a/b.git'",
+        ]
+        for message in permanent {
+            XCTAssertFalse(GitError(message).isTransientNetworkFailure, message)
+        }
+    }
+}

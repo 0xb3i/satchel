@@ -54,7 +54,7 @@ final class TrashEmptier {
                 showAutomationHelp()
             } else {
                 NSLog("Satchel: 清空废纸篓失败 \(result.stderr)")
-                HUD.shared.show(symbol: "exclamationmark.triangle", title: "清空废纸篓失败", subtitle: "访达没有完成操作，可稍后重试")
+                HUD.shared.show(symbol: "exclamationmark.triangle", title: "清空废纸篓失败")
             }
             return
         }
@@ -62,7 +62,7 @@ final class TrashEmptier {
         if count == 0 {
             HUD.shared.show(symbol: "trash", title: "废纸篓已经是空的")
         } else {
-            HUD.shared.show(symbol: "trash", title: "已清空废纸篓", subtitle: "\(count) 个项目已永久删除")
+            HUD.shared.show(symbol: "trash", title: "已清空废纸篓", subtitle: "\(count) 项")
         }
     }
 

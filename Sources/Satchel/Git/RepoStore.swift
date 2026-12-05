@@ -8,6 +8,7 @@ final class RepoStore: ObservableObject {
     @Published private(set) var hasScanned = false
     @Published private(set) var isFetchingAll = false
     @Published private(set) var isSyncingAll = false
+    @Published private(set) var isCommittingAll = false
 
     /// 本地状态的刷新间隔：只跑 git status，开销很小。
     private static let statusInterval: TimeInterval = 120
@@ -65,6 +66,10 @@ final class RepoStore: ObservableObject {
 
     var pendingSyncCount: Int {
         repos.filter { $0.syncAction != nil }.count
+    }
+
+    var pendingCommitCount: Int {
+        repos.filter { $0.canCommit }.count
     }
 
     // MARK: - 扫描与刷新
@@ -163,6 +168,15 @@ final class RepoStore: ObservableObject {
               newStatus.upstream != nil, !newStatus.upstreamGone,
               newStatus.behind == 0, newStatus.ahead > 0 else { return }
         await perform(.pushing, on: id, failure: "已提交，推送失败") { await GitClient.push($0) }
+    }
+
+    /// 依次对所有有本地改动的仓库执行一键提交（各自按改动文件名生成默认说明）。
+    func commitAll() async {
+        guard !isCommittingAll else { return }
+        isCommittingAll = true
+        defer { isCommittingAll = false }
+        let ids = repos.filter { $0.canCommit && $0.activity == nil }.map(\.id)
+        await forEach(ids) { await $0.commit($1) }
     }
 
     func hide(_ id: String) {

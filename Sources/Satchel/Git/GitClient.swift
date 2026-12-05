@@ -29,16 +29,16 @@ enum GitClient {
     }
 
     static func fetch(_ repo: URL) async -> Result<Void, GitError> {
-        await perform(["fetch", "--prune", "--quiet"], in: repo)
+        await performNetwork(["fetch", "--prune", "--quiet"], in: repo)
     }
 
     /// 只允许快进，本地有分叉或改动冲突时 git 会拒绝，不会产生合并提交。
     static func pull(_ repo: URL) async -> Result<Void, GitError> {
-        await perform(["pull", "--ff-only", "--quiet"], in: repo)
+        await performNetwork(["pull", "--ff-only", "--quiet"], in: repo)
     }
 
     static func push(_ repo: URL) async -> Result<Void, GitError> {
-        await perform(["push", "--quiet"], in: repo)
+        await performNetwork(["push", "--quiet"], in: repo)
     }
 
     /// 暂存全部改动（遵守 .gitignore）并提交。仓库自带的 hook 照常运行。
@@ -59,6 +59,19 @@ enum GitClient {
         return result.succeeded ? .success(()) : .failure(GitError(result.errorSummary))
     }
 
+    /// 联网操作遇到连接层的偶发失败（TLS 握手被断开、DNS、超时、代理断流）时自动重试，最多 3 次。
+    /// 这类失败发生在传输数据之前，fetch、快进 pull、push 都可以安全重来；认证失败、远端不存在、冲突等真实问题不重试，直接报出。
+    private static func performNetwork(_ arguments: [String], in repo: URL) async -> Result<Void, GitError> {
+        let backoff: [Duration] = [.milliseconds(1500), .seconds(4)]
+        var attempt = 0
+        while true {
+            let result = await perform(arguments, in: repo)
+            guard case .failure(let error) = result, attempt < backoff.count, error.isTransientNetworkFailure else { return result }
+            try? await Task.sleep(for: backoff[attempt])
+            attempt += 1
+        }
+    }
+
     private static func run(_ arguments: [String], in repo: URL, timeout: TimeInterval) async -> ProcessResult {
         await ProcessRunner.run(executable, arguments, in: repo, environment: environment, timeout: timeout)
     }
@@ -69,5 +82,16 @@ struct GitError: Error, Equatable {
 
     init(_ message: String) {
         self.message = message
+    }
+
+    /// 连接层的偶发网络失败：重试通常就能成功，不是仓库本身的问题。
+    var isTransientNetworkFailure: Bool {
+        let patterns = [
+            "SSL_ERROR_SYSCALL", "SSL_connect", "gnutls_handshake", "Could not resolve host",
+            "Failed to connect", "Couldn't connect to server", "Connection timed out", "Operation timed out",
+            "Connection reset", "Connection refused", "Recv failure", "HTTP2 framing layer", "HTTP/2 stream",
+            "RPC failed", "early EOF", "unexpected disconnect", "The requested URL returned error: 5",
+        ]
+        return patterns.contains { message.localizedCaseInsensitiveContains($0) }
     }
 }
