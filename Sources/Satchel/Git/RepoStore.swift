@@ -68,10 +68,6 @@ final class RepoStore: ObservableObject {
         repos.filter { $0.syncAction != nil }.count
     }
 
-    var pendingCommitCount: Int {
-        repos.filter { $0.canCommit }.count
-    }
-
     // MARK: - 扫描与刷新
 
     func rescan() async {
@@ -140,12 +136,15 @@ final class RepoStore: ObservableObject {
             await perform(.pulling, on: id, failure: "拉取失败") { await GitClient.pull($0) }
         case .push:
             await perform(.pushing, on: id, failure: "推送失败") { await GitClient.push($0) }
+        case .publish:
+            guard let remote = repo(id)?.status?.publishRemote else { return }
+            await perform(.pushing, on: id, failure: "发布失败") { await GitClient.publish($0, to: remote) }
         case nil:
             break
         }
     }
 
-    /// 先获取一遍拿到最新状态，再对可快进拉取或可直接推送的仓库同步；分叉的仓库跳过。
+    /// 先获取一遍拿到最新状态，再对可快进拉取、可直接推送或待发布的仓库同步；分叉的仓库跳过。
     func syncAll() async {
         guard !isSyncingAll else { return }
         isSyncingAll = true
@@ -155,19 +154,23 @@ final class RepoStore: ObservableObject {
         await forEach(ids) { await $0.sync($1) }
     }
 
-    /// 一键暂存并提交全部改动（未传说明时按改动文件名自动生成）。
-    /// 仓库自带 post-commit 推送 hook 时会自然执行；若提交刷新后仍有未推送提交且未落后远端，则顺手补推。
+    /// 一键暂存并提交全部改动到当前分支（未传说明时按改动文件名自动生成）。
+    /// 仓库自带 post-commit 推送 hook 时会自然执行；提交后仍可推送（未落后远端）或当前分支还没发布时，接着推送或发布。
     func commit(_ id: String, message: String? = nil) async {
         guard let repo = repo(id), let status = repo.status, status.changes > 0 else { return }
         let raw = (message ?? status.defaultCommitMessage).trimmingCharacters(in: .whitespacesAndNewlines)
         let finalMessage = raw.isEmpty ? status.defaultCommitMessage : raw
         await perform(.committing, on: id, failure: "提交失败") { await GitClient.commitAll($0, message: finalMessage) }
-        guard let updated = self.repo(id),
-              updated.error == nil,
-              let newStatus = updated.status,
-              newStatus.upstream != nil, !newStatus.upstreamGone,
-              newStatus.behind == 0, newStatus.ahead > 0 else { return }
-        await perform(.pushing, on: id, failure: "已提交，推送失败") { await GitClient.push($0) }
+        guard let updated = self.repo(id), updated.error == nil else { return }
+        switch updated.syncAction {
+        case .push:
+            await perform(.pushing, on: id, failure: "已提交，推送失败") { await GitClient.push($0) }
+        case .publish:
+            guard let remote = updated.status?.publishRemote else { return }
+            await perform(.pushing, on: id, failure: "已提交，发布失败") { await GitClient.publish($0, to: remote) }
+        case .pull, nil:
+            break
+        }
     }
 
     /// 依次对所有有本地改动的仓库执行一键提交（各自按改动文件名生成默认说明）。

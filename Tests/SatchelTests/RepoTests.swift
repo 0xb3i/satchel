@@ -81,11 +81,59 @@ final class RepoLightTests: XCTestCase {
         XCTAssertNil(gone.syncAction)
     }
 
+    func testUnpublishedBranchIsPublishedToOrigin() {
+        let fresh = repo(RepoStatus(branch: "feature", remotes: ["upstream", "origin"], unpublished: 2))
+        XCTAssertEqual(fresh.light, .yellow)
+        XCTAssertEqual(fresh.syncAction, .publish)
+        XCTAssertEqual(fresh.detail, "分支 feature，未发布，2 个提交待推送")
+        XCTAssertEqual(fresh.commitTarget, "提交到 feature，随后发布到 origin/feature")
+
+        // 刚切出来还没有新提交：不需要发布，等同已同步。
+        let empty = repo(RepoStatus(branch: "feature", remotes: ["origin"]))
+        XCTAssertEqual(empty.light, .green)
+        XCTAssertNil(empty.syncAction)
+
+        // 多个远端且没有 origin：不替用户选远端。
+        let ambiguous = repo(RepoStatus(branch: "feature", remotes: ["a", "b"], unpublished: 1))
+        XCTAssertNil(ambiguous.syncAction)
+
+        let noRemote = repo(RepoStatus(branch: "main", changes: 1))
+        XCTAssertEqual(noRemote.detail, "无远端仓库，1 处未提交改动")
+        XCTAssertEqual(noRemote.commitTarget, "提交到 main（仅本地）")
+    }
+
+    func testOtherUnpushedBranchesKeepRepoInAttention() {
+        let status = RepoStatus(
+            branch: "main", upstream: "origin/main", remotes: ["origin"],
+            otherUnpushed: [UnpushedBranch(name: "wip", commits: 3)]
+        )
+        let r = repo(status)
+        XCTAssertEqual(r.light, .yellow)
+        XCTAssertFalse(r.isArchived)
+        XCTAssertNil(r.syncAction)
+        XCTAssertEqual(r.detail, "已同步，另有 1 个分支未推送")
+    }
+
     func testErrorTurnsLightRedButKeepsSyncAction() {
         let failed = repo(RepoStatus(branch: "main", upstream: "origin/main", ahead: 1), error: "推送失败：denied")
         XCTAssertEqual(failed.light, .red)
         XCTAssertEqual(failed.detail, "推送失败：denied")
         XCTAssertEqual(failed.syncAction, .push)
+    }
+}
+
+final class LocalBranchTests: XCTestCase {
+    func testParsesForEachRefTracking() {
+        let output = "refs/heads/main\trefs/remotes/origin/main\t\n"
+            + "refs/heads/feature/x\trefs/remotes/origin/feature/x\tahead 2, behind 1\n"
+            + "refs/heads/old\trefs/remotes/origin/old\tgone\n"
+            + "refs/heads/local\t\t\n"
+        XCTAssertEqual(LocalBranch.parse(output), [
+            LocalBranch(name: "main", hasUpstream: true, upstreamGone: false, ahead: 0),
+            LocalBranch(name: "feature/x", hasUpstream: true, upstreamGone: false, ahead: 2),
+            LocalBranch(name: "old", hasUpstream: true, upstreamGone: true, ahead: 0),
+            LocalBranch(name: "local", hasUpstream: false, upstreamGone: false, ahead: 0),
+        ])
     }
 }
 

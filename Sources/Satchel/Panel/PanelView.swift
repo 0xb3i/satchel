@@ -11,7 +11,7 @@ struct PanelActions {
 
 /// 点击菜单栏图标弹出的面板，同一块底色从上到下分三段，不铺色块、不描边，层级靠字号、留白和极淡的投影：
 /// 1. 状态头部：一句话说清现在要不要处理，下方是批量操作胶囊，右上角是刷新、设置、退出；
-/// 2. 仓库列表：按“待同步 / 有改动”分组，已同步与无远端的仓库折叠成一行；
+/// 2. 仓库列表：按“待同步 / 有改动”分组，已同步与无远端的仓库各折叠成一行；
 /// 3. 控制磁贴：保持唤醒、清空废纸篓，像控制中心一样整块可点。
 struct PanelView: View {
     @ObservedObject var store: RepoStore
@@ -19,7 +19,8 @@ struct PanelView: View {
     @ObservedObject var trashHotKey: GlobalHotKey
     let actions: PanelActions
 
-    @State private var showsArchived = false
+    @State private var showsSynced = false
+    @State private var showsNoRemote = false
     @State private var editingCommitID: String?
     @State private var commitDraft = ""
     @StateObject private var hover = HoverTracker()
@@ -160,7 +161,10 @@ struct PanelView: View {
             return text
         }
         let behind = groups.attention.filter { ($0.status?.behind ?? 0) > 0 }.count
-        let ahead = groups.attention.filter { ($0.status?.ahead ?? 0) > 0 }.count
+        let ahead = groups.attention.filter { repo in
+            guard let status = repo.status else { return false }
+            return status.ahead > 0 || status.canPublish || !status.otherUnpushed.isEmpty
+        }.count
         let abnormal = groups.attention.filter { $0.error != nil || ($0.status?.upstreamGone ?? false) }.count
         let changed = groups.active.filter(\.canCommit).count
         var parts: [String] = []
@@ -181,17 +185,24 @@ struct PanelView: View {
             result.append(HeroAction(
                 title: "同步 \(store.pendingSyncCount) 个",
                 kind: .tinted,
-                help: "全部同步：先获取，再快进拉取落后的仓库、推送领先的仓库；分叉的仓库跳过",
+                help: "全部同步：先获取，再快进拉取落后的仓库、推送领先的仓库、发布新分支；分叉的仓库跳过",
                 run: { Task { await store.syncAll() } }
             ))
         }
-        if store.pendingCommitCount > 0 {
-            let count = store.pendingCommitCount
+        let committable = groups.active.filter(\.canCommit)
+        if !committable.isEmpty {
+            // 只有一个仓库可提交且在功能分支上时，标题直接写目标分支；多个仓库的去向逐行列在悬停提示里。
+            var title = committable.count > 1 ? "全部提交" : "一键提交"
+            if committable.count == 1, let status = committable[0].status, let branch = status.branch,
+               !status.isDefaultBranch, branch.count <= 20 {
+                title = "提交到 \(branch)"
+            }
+            let targets = committable.map { "\($0.name)：\($0.commitTarget)" }
             result.append(HeroAction(
-                title: count > 1 ? "全部提交" : "一键提交",
+                title: title,
                 // 有同步时同步是主操作；没有同步可做时提交接任，整排不会都是灰的。
                 kind: store.pendingSyncCount > 0 ? .neutral : .tinted,
-                help: "按各自改动文件名生成默认说明并提交全部 \(count) 个仓库",
+                help: (["按改动文件名生成说明，提交到各仓库当前所在的分支："] + targets).joined(separator: "\n"),
                 run: { Task { await store.commitAll() } }
             ))
         }
@@ -218,18 +229,23 @@ struct PanelView: View {
                     SectionHeader(title: "有改动", count: groups.changed.count)
                     ForEach(groups.changed) { repoRow($0) }
                 }
-                if !groups.archived.isEmpty {
-                    // 不加动画：避免弹出框缩放抖动。
-                    ArchiveFoldRow(
-                        syncedCount: groups.synced.count,
-                        noRemoteCount: groups.noRemote.count,
-                        isExpanded: showsArchived
-                    ) {
-                        showsArchived.toggle()
+                // 已同步与无远端各自一个折叠行、各自展开，展开的仓库只属于它上面那一行。不加动画：避免弹出框缩放抖动。
+                if !groups.synced.isEmpty {
+                    ArchiveFoldRow(title: "已同步", count: groups.synced.count, isExpanded: showsSynced) {
+                        showsSynced.toggle()
                         hover.reset()
                     }
-                    if showsArchived {
-                        ForEach(groups.archived) { repoRow($0, isDimmed: true) }
+                    if showsSynced {
+                        ForEach(groups.synced) { repoRow($0, isDimmed: true) }
+                    }
+                }
+                if !groups.noRemote.isEmpty {
+                    ArchiveFoldRow(title: "无远端", count: groups.noRemote.count, isExpanded: showsNoRemote) {
+                        showsNoRemote.toggle()
+                        hover.reset()
+                    }
+                    if showsNoRemote {
+                        ForEach(groups.noRemote) { repoRow($0, isDimmed: true) }
                     }
                 }
             }
@@ -268,9 +284,9 @@ struct PanelView: View {
             heights.append(Self.sectionHeaderHeight)
             heights += group.map(rowHeight)
         }
-        if !groups.archived.isEmpty {
+        for (group, isExpanded) in [(groups.synced, showsSynced), (groups.noRemote, showsNoRemote)] where !group.isEmpty {
             heights.append(Self.rowHeight)
-            if showsArchived { heights += groups.archived.map(rowHeight) }
+            if isExpanded { heights += group.map(rowHeight) }
         }
         return heights.reduce(0, +) + Self.rowSpacing * CGFloat(max(heights.count - 1, 0))
     }
@@ -348,7 +364,6 @@ private struct RepoGroups {
     let noRemote: [Repo]
 
     var active: [Repo] { attention + changed }
-    var archived: [Repo] { synced + noRemote }
 
     init(_ repos: [Repo]) {
         all = repos
@@ -476,19 +491,19 @@ private struct RepoRow: View {
                 symbol: action == .pull ? "icloud.and.arrow.down" : "icloud.and.arrow.up",
                 size: 14,
                 emphasized: true,
-                help: action == .pull ? "快进拉取远端的新提交" : "推送本地提交"
+                help: syncHelp(action)
             ) {
                 Task { await store.sync(repo.id) }
             }
         } else if repo.canCommit {
             let defaultMsg = repo.status?.defaultCommitMessage ?? "更新"
-            // 有远端时提交会被 post-commit hook 推上去，用“上传到云”；没有远端只能本地保存，用托盘存入。
-            let hasRemote = repo.status?.upstream != nil && !(repo.status?.upstreamGone ?? true)
+            // 提交后会推送或发布时用“上传到云”；只能留在本地时用托盘存入。
+            let willUpload = repo.status.map { ($0.upstream != nil && !$0.upstreamGone) || ($0.upstream == nil && $0.publishRemote != nil) } ?? false
             IconButton(
-                symbol: hasRemote ? "icloud.and.arrow.up" : "tray.and.arrow.down",
+                symbol: willUpload ? "icloud.and.arrow.up" : "tray.and.arrow.down",
                 size: 14,
                 emphasized: true,
-                help: "一键提交（\(defaultMsg)）；按住 ⌥ 点击可自定义说明"
+                help: "\(repo.commitTarget)\n说明：\(defaultMsg)\n按住 ⌥ 点击可自定义说明"
             ) {
                 if NSEvent.modifierFlags.contains(.option) {
                     onStartCustomCommit()
@@ -508,10 +523,19 @@ private struct RepoRow: View {
         }
     }
 
+    private func syncHelp(_ action: SyncAction) -> String {
+        let branch = repo.status?.branch ?? "当前分支"
+        switch action {
+        case .pull: return "快进拉取 \(branch) 在远端的新提交"
+        case .push: return "推送 \(branch) 的本地提交"
+        case .publish: return "发布 \(branch) 到 \(repo.status?.publishRemote ?? "远端")，并设为上游分支"
+        }
+    }
+
     /// 输入框是浅灰底胶囊、不描边，“提交”是这一栏唯一的浅蓝底胶囊。
     private var customCommitBar: some View {
         HStack(spacing: 6) {
-            TextField("输入提交说明", text: $commitDraft)
+            TextField(repo.status?.branch.map { "提交到 \($0) 的说明" } ?? "输入提交说明", text: $commitDraft)
                 .textFieldStyle(.plain)
                 .font(Theme.calloutFont)
                 .foregroundStyle(Theme.ink)
@@ -525,7 +549,7 @@ private struct RepoRow: View {
 
             Button("提交", action: onSubmitCustomCommit)
                 .buttonStyle(PillButtonStyle(kind: .tinted, height: 26))
-                .help("按当前说明提交")
+                .help(repo.commitTarget)
             IconButton(symbol: "xmark", size: 10, help: "取消", action: onCancelCustomCommit)
         }
         .frame(height: 28)
@@ -546,7 +570,7 @@ private struct RepoRow: View {
     @ViewBuilder
     private var contextMenu: some View {
         if repo.canCommit {
-            Button("一键提交") { Task { await store.commit(repo.id) } }
+            Button(repo.status?.branch.map { "一键提交到 \($0)" } ?? "一键提交") { Task { await store.commit(repo.id) } }
                 .disabled(repo.activity != nil)
             Button("填写说明并提交…") { onStartCustomCommit() }
                 .disabled(repo.activity != nil)
@@ -572,6 +596,9 @@ private struct RepoRow: View {
     private var tooltip: String {
         var lines = [repo.detail, (repo.url.path as NSString).abbreviatingWithTildeInPath, "点击在终端中打开"]
         if let upstream = repo.status?.upstream { lines.append("上游：\(upstream)") }
+        if let others = repo.status?.otherUnpushed, !others.isEmpty {
+            lines.append("未推送的其他分支：" + others.map { "\($0.name) ↑\($0.commits)" }.joined(separator: "，"))
+        }
         if let lastFetch = repo.lastFetch {
             lines.append("上次获取：\(lastFetch.formatted(date: .abbreviated, time: .shortened))")
         }
@@ -580,7 +607,7 @@ private struct RepoRow: View {
 }
 
 /// 右侧状态尽量轻：本地改动只写灰色纯数字（同提醒事项侧栏计数），远端领先/落后用 ↑↓ + 数字，
-/// 没有数字的异常（出错、远端已删、无远端）只放一枚小号柔和色图标；具体含义见整行悬停提示。
+/// 其他分支未推送用分支符号 + 分支数；没有数字的异常（出错、远端已删、无远端）只放一枚小号柔和色图标；具体含义见整行悬停提示。
 private struct RepoStatusView: View {
     let repo: Repo
 
@@ -589,8 +616,13 @@ private struct RepoStatusView: View {
             if let status = repo.status {
                 if status.upstreamGone {
                     StatusIcon(symbol: "exclamationmark.icloud", tint: StatusLight.yellow.color)
-                } else if status.branch == nil || status.upstream == nil {
+                } else if status.branch == nil || !status.hasRemote {
                     StatusIcon(symbol: "icloud.slash")
+                } else if status.upstream == nil {
+                    // 未发布的新分支：待推送的提交数和领先同一写法。
+                    if status.unpublished > 0 {
+                        ArrowCount(symbol: "arrow.up", value: status.unpublished, tint: StatusLight.yellow.color)
+                    }
                 } else {
                     if status.behind > 0 {
                         ArrowCount(symbol: "arrow.down", value: status.behind, tint: StatusLight.red.color)
@@ -598,6 +630,10 @@ private struct RepoStatusView: View {
                     if status.ahead > 0 {
                         ArrowCount(symbol: "arrow.up", value: status.ahead, tint: StatusLight.yellow.color)
                     }
+                }
+                if !status.otherUnpushed.isEmpty {
+                    // 其他分支未推送：分支符号 + 分支个数，具体分支见整行悬停提示。
+                    ArrowCount(symbol: "arrow.triangle.branch", value: status.otherUnpushed.count, tint: StatusLight.yellow.color)
                 }
                 if status.changes > 0 {
                     Text("\(status.changes)")
@@ -644,19 +680,18 @@ private struct RepoStatusView: View {
 /// 折叠的已归档行与上面的分组标题同一写法：从图标列左缘起排，半粗小一号灰字，披露箭头紧跟文字，
 /// 一眼看出它统领下面展开的仓库，而不是又一个仓库。
 private struct ArchiveFoldRow: View {
-    let syncedCount: Int
-    let noRemoteCount: Int
+    let title: String
+    let count: Int
     let isExpanded: Bool
     let action: () -> Void
     @EnvironmentObject private var hover: HoverTracker
     private var isHovered: Bool { hover.hoveredID == hoverID }
-    private var hoverID: String { "archive" }
+    private var hoverID: String { "archive:" + title }
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                if syncedCount > 0 { CountLabel(title: "已同步", count: syncedCount) }
-                if noRemoteCount > 0 { CountLabel(title: "无远端", count: noRemoteCount) }
+                CountLabel(title: title, count: count)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(Theme.inkTertiary)

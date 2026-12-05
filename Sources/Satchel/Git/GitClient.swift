@@ -1,6 +1,6 @@
 import Foundation
 
-/// 对单个仓库执行 git 命令。只做读状态、fetch、快进拉取和推送，不碰合并、变基等需要人判断的操作。
+/// 对单个仓库执行 git 命令。只做读状态、fetch、快进拉取、推送和发布新分支，不碰合并、变基等需要人判断的操作。
 enum GitClient {
     /// 优先用 Homebrew 装的 git，没有再用系统自带的。
     static let executable: URL = {
@@ -25,7 +25,40 @@ enum GitClient {
             timeout: 30
         )
         guard result.succeeded else { return .failure(GitError(result.errorSummary)) }
-        return .success(RepoStatus(porcelainV2: result.stdout))
+        var status = RepoStatus(porcelainV2: result.stdout)
+        await addBranchOverview(to: &status, in: repo)
+        return .success(status)
+    }
+
+    /// 补上远端列表、当前分支未发布的提交数，以及其他本地分支里还没推到远端的提交。
+    /// 有上游的分支直接用 for-each-ref 给出的领先数；没有上游的分支数一下不在任何远端上的提交。
+    /// 上游已删除的分支通常是合并后删了远端，不算未推送。
+    private static func addBranchOverview(to status: inout RepoStatus, in repo: URL) async {
+        let remotes = await run(["remote"], in: repo, timeout: 10)
+        guard remotes.succeeded else { return }
+        status.remotes = remotes.stdout.split(whereSeparator: \.isNewline).map(String.init)
+        guard !status.remotes.isEmpty else { return }
+
+        let refs = await run(
+            ["for-each-ref", "--format=%(refname)%09%(upstream)%09%(upstream:track,nobracket)", "refs/heads"],
+            in: repo,
+            timeout: 30
+        )
+        guard refs.succeeded else { return }
+        var others: [UnpushedBranch] = []
+        for branch in LocalBranch.parse(refs.stdout) where !branch.upstreamGone {
+            var commits = branch.ahead
+            if !branch.hasUpstream {
+                let count = await run(["rev-list", "--count", "refs/heads/\(branch.name)", "--not", "--remotes"], in: repo, timeout: 30)
+                commits = count.succeeded ? Int(count.stdout.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0 : 0
+            }
+            if branch.name == status.branch {
+                if !branch.hasUpstream { status.unpublished = commits }
+            } else if commits > 0 {
+                others.append(UnpushedBranch(name: branch.name, commits: commits))
+            }
+        }
+        status.otherUnpushed = others
     }
 
     static func fetch(_ repo: URL) async -> Result<Void, GitError> {
@@ -39,6 +72,11 @@ enum GitClient {
 
     static func push(_ repo: URL) async -> Result<Void, GitError> {
         await performNetwork(["push", "--quiet"], in: repo)
+    }
+
+    /// 把当前分支推到远端同名分支并设为上游。
+    static func publish(_ repo: URL, to remote: String) async -> Result<Void, GitError> {
+        await performNetwork(["push", "--quiet", "--set-upstream", remote, "HEAD"], in: repo)
     }
 
     /// 暂存全部改动（遵守 .gitignore）并提交。仓库自带的 hook 照常运行。

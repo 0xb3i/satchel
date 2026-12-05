@@ -13,6 +13,12 @@ struct RepoStatus: Equatable, Sendable {
     var upstreamGone = false
     /// 有改动的文件路径（相对仓库根目录），用来生成默认提交说明。
     var changedPaths: [String] = []
+    /// 仓库配置的远端名（`git remote`）。
+    var remotes: [String] = []
+    /// 当前分支没有上游时，还不在任何远端上的提交数；有上游时看 ahead。
+    var unpublished = 0
+    /// 当前分支以外、有提交还没推到远端的本地分支。
+    var otherUnpushed: [UnpushedBranch] = []
 
     init(
         branch: String? = nil,
@@ -21,7 +27,10 @@ struct RepoStatus: Equatable, Sendable {
         behind: Int = 0,
         changes: Int = 0,
         upstreamGone: Bool = false,
-        changedPaths: [String] = []
+        changedPaths: [String] = [],
+        remotes: [String] = [],
+        unpublished: Int = 0,
+        otherUnpushed: [UnpushedBranch] = []
     ) {
         self.branch = branch
         self.upstream = upstream
@@ -30,6 +39,9 @@ struct RepoStatus: Equatable, Sendable {
         self.changes = changes
         self.upstreamGone = upstreamGone
         self.changedPaths = changedPaths
+        self.remotes = remotes
+        self.unpublished = unpublished
+        self.otherUnpushed = otherUnpushed
     }
 
     init(porcelainV2 output: String) {
@@ -62,6 +74,22 @@ struct RepoStatus: Equatable, Sendable {
         return branch == "main" || branch == "master"
     }
 
+    /// 配了上游一定有远端；没有上游时看 `git remote`。
+    var hasRemote: Bool {
+        upstream != nil || !remotes.isEmpty
+    }
+
+    /// 新分支发布到哪个远端：有 origin 用 origin，只有一个远端就用它；多个且没有 origin 时不替用户选。
+    var publishRemote: String? {
+        if remotes.contains("origin") { return "origin" }
+        return remotes.count == 1 ? remotes[0] : nil
+    }
+
+    /// 当前分支还没有上游、但有提交可以发布到远端。
+    var canPublish: Bool {
+        branch != nil && upstream == nil && publishRemote != nil && unpublished > 0
+    }
+
     var isDiverged: Bool {
         upstream != nil && !upstreamGone && ahead > 0 && behind > 0
     }
@@ -90,6 +118,41 @@ struct RepoStatus: Equatable, Sendable {
         let parts = line.split(separator: " ", maxSplits: fieldsBeforePath, omittingEmptySubsequences: false)
         guard parts.count == fieldsBeforePath + 1 else { return nil }
         return String(parts[fieldsBeforePath].split(separator: "\t").first ?? "")
+    }
+}
+
+/// 一个有未推送提交的本地分支。
+struct UnpushedBranch: Equatable, Sendable {
+    var name: String
+    var commits: Int
+}
+
+/// `git for-each-ref refs/heads` 的一行：分支名、是否有上游、上游是否已删、领先上游几个提交。
+struct LocalBranch: Equatable, Sendable {
+    var name: String
+    var hasUpstream: Bool
+    var upstreamGone: Bool
+    var ahead: Int
+
+    /// 解析 `--format=%(refname)%09%(upstream)%09%(upstream:track,nobracket)` 的输出。
+    static func parse(_ output: String) -> [LocalBranch] {
+        output.split(whereSeparator: \.isNewline).compactMap { line in
+            let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            guard let ref = fields.first, ref.hasPrefix("refs/heads/") else { return nil }
+            let upstream = fields.count > 1 ? fields[1] : ""
+            let track = fields.count > 2 ? fields[2] : ""
+            var ahead = 0
+            for part in track.split(separator: ",") {
+                let words = part.split(separator: " ")
+                if words.count == 2, words[0] == "ahead" { ahead = Int(words[1]) ?? 0 }
+            }
+            return LocalBranch(
+                name: String(ref.dropFirst("refs/heads/".count)),
+                hasUpstream: !upstream.isEmpty,
+                upstreamGone: track == "gone",
+                ahead: ahead
+            )
+        }
     }
 }
 
@@ -126,11 +189,14 @@ enum RepoActivity: Equatable {
 enum SyncAction: Equatable {
     case pull
     case push
+    /// 当前分支还没有上游：推送到远端同名分支并设为上游（push -u）。
+    case publish
 
     var title: String {
         switch self {
         case .pull: return "拉取"
         case .push: return "推送"
+        case .publish: return "发布分支"
         }
     }
 }
@@ -145,11 +211,22 @@ struct Repo: Identifiable, Equatable {
     var id: String { url.path }
     var name: String { url.lastPathComponent }
 
+    /// 其他分支有未推送提交时至少亮黄：它们同样只存在本机。
     var light: StatusLight {
         if error != nil { return .red }
         guard let status else { return .gray }
-        if status.branch == nil || status.upstream == nil {
+        let current = currentBranchLight(status)
+        return status.otherUnpushed.isEmpty ? current : max(current, .yellow)
+    }
+
+    private func currentBranchLight(_ status: RepoStatus) -> StatusLight {
+        if status.branch == nil || !status.hasRemote {
             return status.changes > 0 ? .dirty : .gray
+        }
+        if status.upstream == nil {
+            // 有远端但没发布：有新提交待发布算领先；只是刚从别的分支切出来、没有新提交时等同已同步。
+            if status.canPublish { return .yellow }
+            return status.changes > 0 ? .dirty : .green
         }
         if status.behind > 0 { return .red }
         if status.ahead > 0 || status.upstreamGone { return .yellow }
@@ -171,7 +248,9 @@ struct Repo: Identifiable, Equatable {
     }
 
     var syncAction: SyncAction? {
-        guard let status, status.branch != nil, status.upstream != nil, !status.upstreamGone else { return nil }
+        guard let status else { return nil }
+        if status.canPublish { return .publish }
+        guard status.branch != nil, status.upstream != nil, !status.upstreamGone else { return nil }
         if status.behind > 0 && status.ahead == 0 { return .pull }
         if status.ahead > 0 && status.behind == 0 { return .push }
         return nil
@@ -185,8 +264,10 @@ struct Repo: Identifiable, Equatable {
             return joined(["游离 HEAD", changesText(status)])
         }
         let sync: String
-        if status.upstream == nil {
-            sync = "未关联远端分支"
+        if !status.hasRemote {
+            sync = "无远端仓库"
+        } else if status.upstream == nil {
+            sync = status.unpublished > 0 ? "未发布，\(status.unpublished) 个提交待推送" : "未发布"
         } else if status.upstreamGone {
             sync = "远端分支已删除"
         } else if status.ahead > 0 && status.behind > 0 {
@@ -199,7 +280,18 @@ struct Repo: Identifiable, Equatable {
             sync = status.changes > 0 ? "" : "已同步"
         }
         let branchText = Self.defaultBranches.contains(branch) ? "" : "分支 \(branch)"
-        return joined([branchText, sync, changesText(status)])
+        let others = status.otherUnpushed.isEmpty ? "" : "另有 \(status.otherUnpushed.count) 个分支未推送"
+        return joined([branchText, sync, changesText(status), others])
+    }
+
+    /// 提交落在哪个分支、之后会不会推送，用在按钮提示里。
+    var commitTarget: String {
+        guard let status, let branch = status.branch else { return "提交到游离 HEAD（不推送）" }
+        if let upstream = status.upstream, !status.upstreamGone {
+            return status.behind > 0 ? "提交到 \(branch)（落后远端，暂不推送）" : "提交到 \(branch)，随后推送到 \(upstream)"
+        }
+        if status.upstream == nil, let remote = status.publishRemote { return "提交到 \(branch)，随后发布到 \(remote)/\(branch)" }
+        return "提交到 \(branch)（仅本地）"
     }
 
     private func changesText(_ status: RepoStatus) -> String {
