@@ -9,9 +9,10 @@ struct PanelActions {
     var quit: () -> Void
 }
 
-/// 点击菜单栏图标弹出的面板：白底上是标题与仓库列表，底部羊皮纸灰底上是工具行和页脚。
-/// 两块之间不画分割线，底色变化本身就是分隔（Apple 的版块交替）。
-/// 日常常态聚焦于本地未提交改动，远端落后/漏推/报错按需置顶；已同步与无远端仓库折叠归档。
+/// 点击菜单栏图标弹出的面板，同一块底色从上到下分三段，不铺色块、不描边，层级靠字号、留白和极淡的投影：
+/// 1. 状态头部：一句话说清现在要不要处理，下方是批量操作胶囊，右上角是刷新、设置、退出；
+/// 2. 仓库列表：按“待同步 / 有改动”分组，已同步与无远端的仓库折叠成一行；
+/// 3. 控制磁贴：保持唤醒、清空废纸篓，像控制中心一样整块可点。
 struct PanelView: View {
     @ObservedObject var store: RepoStore
     @ObservedObject var keepAwake: KeepAwake
@@ -23,115 +24,179 @@ struct PanelView: View {
     @State private var commitDraft = ""
     @StateObject private var hover = HoverTracker()
 
-    private static let width: CGFloat = 340
+    private static let width: CGFloat = 360
     fileprivate static let rowHeight: CGFloat = 34
+    fileprivate static let sectionHeaderHeight: CGFloat = 28
     private static let rowSpacing: CGFloat = 2
-    private static let maxListHeight: CGFloat = (rowHeight + rowSpacing) * 11
+    private static let maxListHeight: CGFloat = (rowHeight + rowSpacing) * 10
     /// 自定义提交说明栏：输入框 28 + 上 2 下 6 的留白。
     fileprivate static let commitBarHeight: CGFloat = 36
 
     var body: some View {
+        let groups = RepoGroups(store.sortedRepos)
         VStack(spacing: 0) {
-            header
-                .padding(.leading, 18)
-                .padding(.trailing, 12)
-                .padding(.top, 14)
-                .padding(.bottom, 6)
-
-            repoList
-                .padding(.horizontal, 8)
-                .padding(.bottom, 10)
-
-            VStack(spacing: 0) {
-                VStack(spacing: Self.rowSpacing) {
-                    keepAwakeRow
-                    MenuRow(symbol: "trash", title: "清空废纸篓", action: actions.emptyTrash) {
-                        Text(trashHotKey.isEnabled ? trashHotKey.shortcut.displayString : "")
-                            .font(Theme.calloutFont)
-                            .foregroundStyle(Theme.inkSecondary)
-                    }
-                }
-                .padding(.horizontal, 8)
-                .padding(.top, 8)
-                .padding(.bottom, 6)
-
-                footer
+            hero(groups)
+            if !groups.all.isEmpty {
+                // 头部与列表之间只补 4：加上分组标题自带的上方空隙，与头部两行的间距一致，大标题、细分、分组标题三行等距。
+                repoList(groups)
+                    .padding(.horizontal, 8)
+                    .padding(.top, 4)
+                    .padding(.bottom, 10)
             }
-            .background(Theme.parchment)
+            controlTiles
+                .padding(.top, groups.all.isEmpty ? 12 : 0)
         }
         .frame(width: Self.width)
         // 铺不透明底色：弹出框默认是半透明材质，身后窗口的颜色会透上来，面板底色和文字对比随背景忽深忽浅。
-        .background(Theme.canvas.ignoresSafeArea())
+        .background(Theme.canvas)
         .tint(Theme.accent)
         .environmentObject(hover)
         .onAppear { hover.reset() }
     }
 
-    // MARK: - 顶部
+    // MARK: - 状态头图
 
-    /// 不再放应用名大标题：菜单栏图标已经标识了应用，面板只有仓库一个主分组，直接以“仓库”为标题，批量操作和刷新放在同一行右侧。
-    /// 批量操作是 Action Blue 文字链接，与行内的灰色信息区分开：蓝色只表示“可以点”。
-    private var header: some View {
-        HStack(spacing: 14) {
-            Text("仓库")
-                .font(Theme.titleFont)
-                .foregroundStyle(Theme.ink)
-            Spacer()
-            if store.pendingSyncCount > 0 {
-                Button {
-                    Task { await store.syncAll() }
-                } label: {
-                    Text("同步 \(store.pendingSyncCount)").monospacedDigit()
-                }
-                .buttonStyle(LinkButtonStyle())
-                .help("全部同步：先获取，再快进拉取落后的仓库、推送领先的仓库；分叉的仓库跳过")
-                .disabled(store.isSyncingAll || store.isCommittingAll)
+    /// 头部与列表同一块底色，不铺色块：大标题与一行细分直接写在面板上，层级只靠字号和留白；
+    /// 批量操作胶囊放在细分那一行的右端（浅蓝底的主操作加灰片底的次操作，都不描边），头部只占两行。
+    private func hero(_ groups: RepoGroups) -> some View {
+        // 两行之间留 10：细分那一行的胶囊较高，间距再小，胶囊就顶到右上角的图标按钮。
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 12) {
+                Text(headline(groups))
+                    .font(Theme.displayFont)
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+                utilityButtons
             }
-            if store.pendingCommitCount > 0 {
-                let count = store.pendingCommitCount
-                Button(count > 1 ? "全部提交" : "一键提交") {
-                    Task { await store.commitAll() }
+            // 细分与批量操作放得下就同一行（细分在左、胶囊靠右）；放不下时细分独占一行、胶囊靠右排到下一行，
+            // 不把细分挤成从词中间断开的两行。
+            let actions = heroActions(groups)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 12) {
+                    taglineText(groups).fixedSize()
+                    Spacer(minLength: 0)
+                    actionPills(actions)
                 }
-                .buttonStyle(LinkButtonStyle())
-                .help("按各自改动文件名生成默认说明并提交全部 \(count) 个仓库")
-                .disabled(store.isCommittingAll || store.isSyncingAll)
+                VStack(alignment: .leading, spacing: 8) {
+                    taglineText(groups).fixedSize(horizontal: false, vertical: true)
+                    if !actions.isEmpty {
+                        HStack {
+                            Spacer(minLength: 0)
+                            actionPills(actions)
+                        }
+                    }
+                }
             }
-            if store.isFetchingAll || store.isSyncingAll || store.isCommittingAll {
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func taglineText(_ groups: RepoGroups) -> some View {
+        Text(tagline(groups))
+            .font(Theme.calloutFont)
+            .foregroundStyle(Theme.inkSecondary)
+            .lineLimit(2)
+    }
+
+    private func actionPills(_ actions: [HeroAction]) -> some View {
+        HStack(spacing: 8) {
+            ForEach(actions) { action in
+                Button(action: action.run) {
+                    Text(action.title).monospacedDigit()
+                }
+                .buttonStyle(PillButtonStyle(kind: action.kind, height: 28))
+                .help(action.help)
+                .disabled(isBusy)
+            }
+        }
+        .fixedSize()
+    }
+
+    private var isBusy: Bool {
+        store.isFetchingAll || store.isSyncingAll || store.isCommittingAll
+    }
+
+    private var utilityButtons: some View {
+        HStack(spacing: 2) {
+            if isBusy {
                 ProgressView()
                     .controlSize(.small)
-                    .frame(width: 24, height: 24)
+                    .frame(width: 26, height: 26)
                     .help(store.isCommittingAll ? "提交中…" : store.isSyncingAll ? "同步中…" : "获取中…")
             } else {
                 IconButton(symbol: "arrow.clockwise", size: 13, help: fetchHelp) {
                     Task { await store.fetchAll() }
                 }
             }
-        }
-        .frame(height: 30)
-    }
-
-    // MARK: - 页脚
-
-    /// 设置与退出是低频入口，按 Apple 页脚的做法收成一行灰色小字链接，不再占两条菜单行。
-    private var footer: some View {
-        HStack {
-            Button("设置…", action: actions.openSettings)
+            IconButton(symbol: "gearshape", size: 14, help: "设置…", action: actions.openSettings)
                 .keyboardShortcut(",", modifiers: .command)
-            Spacer()
-            Button("退出 Satchel", action: actions.quit)
+            IconButton(symbol: "power", size: 13, help: "退出 Satchel", action: actions.quit)
                 .keyboardShortcut("q", modifiers: .command)
         }
-        .buttonStyle(LinkButtonStyle(tint: Theme.inkSecondary, font: Theme.captionFont))
-        .padding(.horizontal, 18)
-        .frame(height: 36)
-        .overlay(alignment: .top) {
-            Theme.hairline
-                .frame(height: 1)
-                .padding(.horizontal, 18)
-        }
     }
 
-    // MARK: - 仓库
+    /// 一句话的结论：要处理几个，或者已经全部同步。
+    private func headline(_ groups: RepoGroups) -> String {
+        if !store.hasScanned { return "正在查找仓库" }
+        if groups.all.isEmpty { return "还没有仓库" }
+        if groups.active.isEmpty { return groups.synced.isEmpty ? "没有需要处理的仓库" : "全部已同步" }
+        return "\(groups.active.count) 个仓库待处理"
+    }
+
+    /// 结论下的一行细分：进行中的批量操作优先，其次是各类情况的个数，全部同步时给出仓库总数与上次获取时间。
+    private func tagline(_ groups: RepoGroups) -> String {
+        if store.isCommittingAll { return "正在提交全部改动…" }
+        if store.isSyncingAll { return "正在同步…" }
+        if store.isFetchingAll { return "正在检查远端更新…" }
+        if !store.hasScanned { return "扫描设置中的文件夹" }
+        if groups.all.isEmpty { return "在设置中添加存放仓库的文件夹" }
+        if groups.active.isEmpty {
+            var text = "共 \(groups.all.count) 个仓库"
+            if let lastFetch = store.lastFetch { text += "，\(Self.relative(lastFetch, now: Date()))获取" }
+            return text
+        }
+        let behind = groups.attention.filter { ($0.status?.behind ?? 0) > 0 }.count
+        let ahead = groups.attention.filter { ($0.status?.ahead ?? 0) > 0 }.count
+        let abnormal = groups.attention.filter { $0.error != nil || ($0.status?.upstreamGone ?? false) }.count
+        let changed = groups.active.filter(\.canCommit).count
+        var parts: [String] = []
+        if behind > 0 { parts.append("\(behind) 个落后") }
+        if ahead > 0 { parts.append("\(ahead) 个待推送") }
+        if abnormal > 0 { parts.append("\(abnormal) 个异常") }
+        if changed > 0 { parts.append("\(changed) 个有改动") }
+        return parts.joined(separator: "，")
+    }
+
+    /// 头部的胶囊：排在最前的是主操作（浅蓝底）。同步优先；提交在同步之后为灰片底，没有同步时接任主操作；还没有仓库时引导去设置。
+    private func heroActions(_ groups: RepoGroups) -> [HeroAction] {
+        var result: [HeroAction] = []
+        if store.hasScanned && groups.all.isEmpty {
+            result.append(HeroAction(title: "打开设置", kind: .tinted, help: "添加存放仓库的文件夹", run: actions.openSettings))
+        }
+        if store.pendingSyncCount > 0 {
+            result.append(HeroAction(
+                title: "同步 \(store.pendingSyncCount) 个",
+                kind: .tinted,
+                help: "全部同步：先获取，再快进拉取落后的仓库、推送领先的仓库；分叉的仓库跳过",
+                run: { Task { await store.syncAll() } }
+            ))
+        }
+        if store.pendingCommitCount > 0 {
+            let count = store.pendingCommitCount
+            result.append(HeroAction(
+                title: count > 1 ? "全部提交" : "一键提交",
+                // 有同步时同步是主操作；没有同步可做时提交接任，整排不会都是灰的。
+                kind: store.pendingSyncCount > 0 ? .neutral : .tinted,
+                help: "按各自改动文件名生成默认说明并提交全部 \(count) 个仓库",
+                run: { Task { await store.commitAll() } }
+            ))
+        }
+        return result
+    }
 
     private var fetchHelp: String {
         var text = "全部获取：检查所有仓库的远端更新（git fetch），不改动本地文件"
@@ -139,73 +204,38 @@ struct PanelView: View {
         return text
     }
 
-    @ViewBuilder
-    private var repoList: some View {
-        let repos = store.sortedRepos
-        let active = repos.filter { !$0.isArchived }
-        let remoteExceptions = active.filter { $0.hasRemoteException }
-        let localOnly = active.filter { !$0.hasRemoteException }
-        let synced = repos.filter { $0.isArchived && $0.light == .green }
-        let noRemote = repos.filter { $0.isArchived && $0.light == .gray }
-        let archived = synced + noRemote
+    // MARK: - 仓库
 
-        if repos.isEmpty {
-            Text(store.hasScanned ? "在设置中添加存放仓库的文件夹" : "正在查找仓库…")
-                .font(Theme.calloutFont)
-                .foregroundStyle(Theme.inkSecondary)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 20)
-        } else {
-            let contentHeight = estimatedListHeight(
-                active: active,
-                hasRemoteAndLocal: !remoteExceptions.isEmpty && !localOnly.isEmpty,
-                archivedCount: archived.count
-            )
-            ScrollView {
-                VStack(spacing: Self.rowSpacing) {
-                    if active.isEmpty {
-                        AllSyncedRow(
-                            syncedCount: synced.count,
-                            noRemoteCount: noRemote.count,
-                            isExpanded: showsArchived
-                        ) {
-                            showsArchived.toggle()
-                            hover.reset()
-                        }
-                        if showsArchived {
-                            ForEach(archived) { repo in
-                                repoRow(repo, isDimmed: true)
-                            }
-                        }
-                    } else {
-                        ForEach(remoteExceptions) { repo in
-                            repoRow(repo)
-                        }
-                        ForEach(localOnly) { repo in
-                            repoRow(repo)
-                        }
-                        if !archived.isEmpty {
-                            // 不加分割线和动画：避免和底部分割线夹成双线，也避免弹出框缩放抖动。
-                            ArchiveFoldRow(
-                                syncedCount: synced.count,
-                                noRemoteCount: noRemote.count,
-                                isExpanded: showsArchived
-                            ) {
-                                showsArchived.toggle()
-                                hover.reset()
-                            }
-                            if showsArchived {
-                                ForEach(archived) { repo in
-                                    repoRow(repo, isDimmed: true)
-                                }
-                            }
-                        }
+    private func repoList(_ groups: RepoGroups) -> some View {
+        let contentHeight = estimatedListHeight(groups)
+        return ScrollView {
+            VStack(spacing: Self.rowSpacing) {
+                if !groups.attention.isEmpty {
+                    SectionHeader(title: "待同步", count: groups.attention.count)
+                    ForEach(groups.attention) { repoRow($0) }
+                }
+                if !groups.changed.isEmpty {
+                    SectionHeader(title: "有改动", count: groups.changed.count)
+                    ForEach(groups.changed) { repoRow($0) }
+                }
+                if !groups.archived.isEmpty {
+                    // 不加动画：避免弹出框缩放抖动。
+                    ArchiveFoldRow(
+                        syncedCount: groups.synced.count,
+                        noRemoteCount: groups.noRemote.count,
+                        isExpanded: showsArchived
+                    ) {
+                        showsArchived.toggle()
+                        hover.reset()
+                    }
+                    if showsArchived {
+                        ForEach(groups.archived) { repoRow($0, isDimmed: true) }
                     }
                 }
             }
-            .scrollDisabled(contentHeight <= Self.maxListHeight)
-            .frame(height: min(contentHeight, Self.maxListHeight))
         }
+        .scrollDisabled(contentHeight <= Self.maxListHeight)
+        .frame(height: min(contentHeight, Self.maxListHeight))
     }
 
     private func repoRow(_ repo: Repo, isDimmed: Bool = false) -> some View {
@@ -231,58 +261,50 @@ struct PanelView: View {
         )
     }
 
-    private func estimatedListHeight(active: [Repo], hasRemoteAndLocal: Bool, archivedCount: Int) -> CGFloat {
-        let step = Self.rowHeight + Self.rowSpacing
-        if active.isEmpty {
-            let expandedHeight = showsArchived ? CGFloat(archivedCount) * step : 0
-            return Self.rowHeight + expandedHeight
+    /// 列表内容的高度：分组标题、各行（含展开的提交说明栏）、折叠行，加上行间距。
+    private func estimatedListHeight(_ groups: RepoGroups) -> CGFloat {
+        var heights: [CGFloat] = []
+        for group in [groups.attention, groups.changed] where !group.isEmpty {
+            heights.append(Self.sectionHeaderHeight)
+            heights += group.map(rowHeight)
         }
-        var height = CGFloat(active.count) * step - Self.rowSpacing
-        for repo in active where editingCommitID == repo.id {
-            height += Self.commitBarHeight
+        if !groups.archived.isEmpty {
+            heights.append(Self.rowHeight)
+            if showsArchived { heights += groups.archived.map(rowHeight) }
         }
-        if archivedCount > 0 {
-            height += Self.rowSpacing + Self.rowHeight
-            if showsArchived {
-                height += CGFloat(archivedCount) * step
-            }
-        }
-        return height
+        return heights.reduce(0, +) + Self.rowSpacing * CGFloat(max(heights.count - 1, 0))
     }
 
-    // MARK: - 工具行
+    private func rowHeight(_ repo: Repo) -> CGFloat {
+        Self.rowHeight + (editingCommitID == repo.id ? Self.commitBarHeight : 0)
+    }
 
-    private var keepAwakeRow: some View {
-        MenuRow(
-            symbol: keepAwake.isActive ? "cup.and.saucer.fill" : "cup.and.saucer",
-            title: "保持唤醒",
-            action: keepAwake.toggle
-        ) {
-            HStack(spacing: 10) {
-                // 时长选择是可点的文字链接：Action Blue + 小箭头，开启后显示剩余时间。
-                Button {
-                    showDurationMenu()
-                } label: {
-                    HStack(spacing: 3) {
-                        TimelineView(.periodic(from: .now, by: 30)) { context in
-                            Text(keepAwake.isActive ? keepAwake.remainingText(now: context.date) : "定时")
-                                .monospacedDigit()
-                        }
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 9, weight: .semibold))
-                    }
+    // MARK: - 控制磁贴
+
+    private var controlTiles: some View {
+        HStack(spacing: 8) {
+            ControlTile(
+                symbol: keepAwake.isActive ? "cup.and.saucer.fill" : "cup.and.saucer",
+                title: "保持唤醒",
+                isOn: keepAwake.isActive,
+                action: keepAwake.toggle
+            ) {
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    Text(keepAwake.isActive ? keepAwake.remainingText(now: context.date) : "关闭")
                 }
-                .buttonStyle(LinkButtonStyle(font: Theme.captionFont))
-                .help("选择保持唤醒多久")
+            } accessory: {
+                TileAccessoryButton(symbol: "timer", isOn: keepAwake.isActive, help: "选择保持唤醒多久", action: showDurationMenu)
+            }
 
-                Toggle("", isOn: Binding(get: { keepAwake.isActive }, set: { _ in keepAwake.toggle() }))
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .tint(Theme.accent)
-                    .labelsHidden()
-                    .accessibilityLabel("保持唤醒")
+            ControlTile(symbol: "trash", title: "清空废纸篓", isOn: false, action: actions.emptyTrash) {
+                Text(trashHotKey.isEnabled ? trashHotKey.shortcut.displayString : "快捷键已关闭")
+            } accessory: {
+                EmptyView()
             }
         }
+        .padding(.horizontal, 12)
+        .padding(.top, 4)
+        .padding(.bottom, 12)
     }
 
     /// 在鼠标处弹出原生菜单选择时长，外观与系统菜单一致。
@@ -304,6 +326,37 @@ struct PanelView: View {
         formatter.locale = Locale(identifier: "zh_CN")
         formatter.unitsStyle = .full
         return formatter.localizedString(for: date, relativeTo: now)
+    }
+}
+
+/// 头图里的一个批量操作胶囊。
+private struct HeroAction: Identifiable {
+    let title: String
+    let kind: PillButtonStyle.Kind
+    let help: String
+    let run: () -> Void
+
+    var id: String { title }
+}
+
+/// 列表分组：远端有异常（落后、待推送、出错、远端已删）的置顶，其次是只有本地改动的，干净的已同步与无远端折叠归档。
+private struct RepoGroups {
+    let all: [Repo]
+    let attention: [Repo]
+    let changed: [Repo]
+    let synced: [Repo]
+    let noRemote: [Repo]
+
+    var active: [Repo] { attention + changed }
+    var archived: [Repo] { synced + noRemote }
+
+    init(_ repos: [Repo]) {
+        all = repos
+        let active = repos.filter { !$0.isArchived }
+        attention = active.filter(\.hasRemoteException)
+        changed = active.filter { !$0.hasRemoteException }
+        synced = repos.filter { $0.isArchived && $0.light == .green }
+        noRemote = repos.filter { $0.isArchived && $0.light == .gray }
     }
 }
 
@@ -455,7 +508,7 @@ private struct RepoRow: View {
         }
     }
 
-    /// 输入框沿用 Apple 搜索框的胶囊外形和细描边，“提交”是这一栏唯一的实心蓝色胶囊。
+    /// 输入框是浅灰底胶囊、不描边，“提交”是这一栏唯一的浅蓝底胶囊。
     private var customCommitBar: some View {
         HStack(spacing: 6) {
             TextField("输入提交说明", text: $commitDraft)
@@ -464,15 +517,14 @@ private struct RepoRow: View {
                 .foregroundStyle(Theme.ink)
                 .padding(.horizontal, 12)
                 .frame(height: 28)
-                .background(Capsule().fill(Theme.canvas))
-                .overlay(Capsule().strokeBorder(Theme.hairline, lineWidth: 1))
+                .background(Capsule().fill(Theme.well))
                 .focused($isInputFocused)
                 .onSubmit(onSubmitCustomCommit)
                 .onExitCommand(perform: onCancelCustomCommit)
                 .onAppear { isInputFocused = true }
 
             Button("提交", action: onSubmitCustomCommit)
-                .buttonStyle(PillButtonStyle(height: 26))
+                .buttonStyle(PillButtonStyle(kind: .tinted, height: 26))
                 .help("按当前说明提交")
             IconButton(symbol: "xmark", size: 10, help: "取消", action: onCancelCustomCommit)
         }
@@ -589,8 +641,8 @@ private struct RepoStatusView: View {
     }
 }
 
-/// 折叠的已归档行当作分组标题：从图标列左缘起排（比仓库名外凸一级），较小的半粗灰字，披露箭头紧跟文字，
-/// 和 Finder 侧栏的分组标题一致，一眼看出它统领下面展开的仓库，而不是又一个仓库。
+/// 折叠的已归档行与上面的分组标题同一写法：从图标列左缘起排，半粗小一号灰字，披露箭头紧跟文字，
+/// 一眼看出它统领下面展开的仓库，而不是又一个仓库。
 private struct ArchiveFoldRow: View {
     let syncedCount: Int
     let noRemoteCount: Int
@@ -618,47 +670,6 @@ private struct ArchiveFoldRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hover.update(hoverID, hovering: $0) }
-    }
-}
-
-/// 所有仓库都干净时的单行收口：绿勾占图标列、文字与仓库名对齐，右侧是仓库数，点击展开全部。
-private struct AllSyncedRow: View {
-    let syncedCount: Int
-    let noRemoteCount: Int
-    let isExpanded: Bool
-    let action: () -> Void
-    @EnvironmentObject private var hover: HoverTracker
-    private var isHovered: Bool { hover.hoveredID == hoverID }
-    private var hoverID: String { "all-synced" }
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 15))
-                    .foregroundStyle(StatusLight.green.color)
-                    .frame(width: 20)
-                Text(noRemoteCount > 0 && syncedCount == 0 ? "没有需要处理的仓库" : "全部已同步")
-                    .font(Theme.bodyFont)
-                    .foregroundStyle(Theme.ink)
-                Spacer(minLength: 0)
-                Text("\(syncedCount + noRemoteCount)")
-                    .font(Theme.calloutFont)
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.inkTertiary)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(Theme.inkTertiary)
-                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
-            }
-            .padding(.horizontal, 10)
-            .frame(height: PanelView.rowHeight)
-            .background(HoverBackground(isHovered: isHovered))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(noRemoteCount > 0 ? "已同步 \(syncedCount) 个，无远端 \(noRemoteCount) 个" : "共 \(syncedCount) 个仓库")
         .onHover { hover.update(hoverID, hovering: $0) }
     }
 }
@@ -736,43 +747,6 @@ private struct IconButton: View {
     }
 }
 
-/// 菜单式的一行：左侧描边图标 + 文字，右侧放快捷键或开关；悬停高亮，整行可点。
-private struct MenuRow<Trailing: View>: View {
-    let symbol: String
-    let title: String
-    let action: () -> Void
-    @ViewBuilder var trailing: Trailing
-
-    @EnvironmentObject private var hover: HoverTracker
-    private var isHovered: Bool { hover.hoveredID == hoverID }
-    private var hoverID: String { "menu:" + title }
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Button(action: action) {
-                HStack(spacing: 10) {
-                    Image(systemName: symbol)
-                        .font(.system(size: 15))
-                        .frame(width: 20)
-                        .foregroundStyle(Theme.inkSecondary)
-                    Text(title)
-                        .font(Theme.bodyFont)
-                        .foregroundStyle(Theme.ink)
-                    Spacer(minLength: 0)
-                }
-                .frame(maxHeight: .infinity)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            trailing
-        }
-        .padding(.horizontal, 10)
-        .frame(height: PanelView.rowHeight)
-        .background(HoverBackground(isHovered: isHovered))
-        .onHover { hover.update(hoverID, hovering: $0) }
-    }
-}
-
 /// 所有行共用的悬停底：8pt 圆角（紧凑工具级）、极淡墨色，不加描边和阴影。
 private struct HoverBackground: View {
     let isHovered: Bool
@@ -780,6 +754,90 @@ private struct HoverBackground: View {
     var body: some View {
         RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
             .fill(isHovered ? Theme.hover : Color.clear)
+    }
+}
+
+/// 分组标题：从图标列左缘起排，半粗小一号灰字加更淡的个数，贴着下方的第一行。
+private struct SectionHeader: View {
+    let title: String
+    let count: Int
+
+    var body: some View {
+        CountLabel(title: title, count: count)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 3)
+            .frame(maxWidth: .infinity, minHeight: PanelView.sectionHeaderHeight, alignment: .bottomLeading)
+    }
+}
+
+/// 控制磁贴：浅灰片、不描边、无投影，图标用次要灰、不加圆底。
+/// 关闭时整块都是中性灰，强调色只留给开启态：开启后换成浅蓝底，图标与状态文字变蓝。
+private struct ControlTile<Detail: View, Accessory: View>: View {
+    let symbol: String
+    let title: String
+    let isOn: Bool
+    let action: () -> Void
+    @ViewBuilder var detail: Detail
+    @ViewBuilder var accessory: Accessory
+
+    @State private var isHovered = false
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous) }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 0) {
+                Image(systemName: symbol)
+                    .font(.system(size: 16, weight: .regular))
+                    .foregroundStyle(isOn ? Theme.accent : Theme.inkSecondary)
+                    .frame(height: 22, alignment: .leading)
+                Spacer(minLength: 10)
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Theme.ink)
+                detail
+                    .font(Theme.captionFont)
+                    .monospacedDigit()
+                    .foregroundStyle(isOn ? Theme.accent : Theme.inkSecondary)
+                    .lineLimit(1)
+                    .padding(.top, 2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .frame(height: 84)
+            .background(shape.fill(isOn ? Theme.accentWash : Theme.plate))
+            .overlay(shape.fill(isHovered ? Theme.hover : Color.clear))
+            .contentShape(shape)
+        }
+        .buttonStyle(.pressable)
+        .overlay(alignment: .topTrailing) { accessory.padding(8) }
+        .onHover { isHovered = $0 }
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+/// 磁贴右上角的小圆按钮：平时次要灰，打开时随磁贴变蓝。
+private struct TileAccessoryButton: View {
+    let symbol: String
+    let isOn: Bool
+    let help: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .regular))
+                .foregroundStyle(isOn ? Theme.accent : (isHovered ? Theme.ink : Theme.inkSecondary))
+                .frame(width: 26, height: 26)
+                .background(Circle().fill(isHovered ? Theme.chip : Color.clear))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.pressable)
+        .onHover { isHovered = $0 }
+        .help(help)
+        .accessibilityLabel(help)
     }
 }
 

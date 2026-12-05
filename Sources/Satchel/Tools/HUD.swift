@@ -1,14 +1,14 @@
 import AppKit
 import SwiftUI
 
-/// 给没有界面的快捷键操作一个短暂反馈：当前屏幕正中的一枚轻量胶囊，
-/// 一个灰色小图标加一行字，宽度随内容。按 Apple 悬浮条的做法：毛玻璃上铺一层 72% 的羊皮纸灰，
-/// 无描边、无阴影（系统玻璃材质自带高光描边，显得太重）。
+/// 给没有界面的快捷键操作一个短暂反馈：当前屏幕正中的一枚胶囊，左侧浅蓝圆片图标、右侧一行字，宽度随内容。
+/// 跟随系统明暗，与面板的控制磁贴同一写法：毛玻璃上铺一层白片（深色模式是灰片），不描边，
+/// 靠窗口自带的柔和投影从任意背景上浮起来。
 @MainActor
 final class HUD {
     static let shared = HUD()
 
-    fileprivate static let height: CGFloat = 44
+    fileprivate static let height: CGFloat = 52
 
     private var panel: NSPanel?
     private var hideWork: DispatchWorkItem?
@@ -47,6 +47,8 @@ final class HUD {
         } else {
             panel.setFrame(final, display: true)
         }
+        // 无边框透明窗口的投影按内容形状计算；换了文字、宽度变了之后要重算，否则投影还是上一枚胶囊的形状。
+        DispatchQueue.main.async { panel.invalidateShadow() }
 
         let work = DispatchWorkItem { [weak panel] in
             guard let panel else { return }
@@ -74,7 +76,7 @@ final class HUD {
         panel.level = .statusBar
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = false
+        panel.hasShadow = true
         panel.ignoresMouseEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .transient, .fullScreenAuxiliary, .ignoresCycle]
         return panel
@@ -106,30 +108,36 @@ final class HUD {
     }
 }
 
-/// 一行：灰色小图标 + 常规字重标题 + 可选的灰色补充说明。
+/// 一行：浅蓝圆片图标 + 常规字重标题 + 可选的灰色补充说明。
 private struct HUDContent: View {
     let symbol: String
     let title: String
     let subtitle: String?
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Image(systemName: symbol)
-                .font(.system(size: 15))
-                .foregroundStyle(Theme.inkSecondary)
-            Text(title)
-                .font(Theme.bodyFont)
-                .foregroundStyle(Theme.ink)
-            if let subtitle {
-                Text(subtitle)
+                .font(.system(size: 14, weight: .regular))
+                .foregroundStyle(Theme.accent)
+                .frame(width: 34, height: 34)
+                .background(Circle().fill(Theme.accentWash))
+            HStack(spacing: 8) {
+                Text(title)
                     .font(Theme.bodyFont)
-                    .foregroundStyle(Theme.inkSecondary)
+                    .foregroundStyle(Theme.ink)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(Theme.bodyFont)
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.inkSecondary)
+                }
             }
         }
         .lineLimit(1)
         .fixedSize()
-        .padding(.horizontal, 20)
+        .padding(.leading, 9)
+        .padding(.trailing, 22)
         .frame(height: HUD.height)
-        .background(Capsule().fill(Theme.parchment.opacity(0.72)))
+        .background(Capsule().fill(Theme.card.opacity(0.85)))
     }
 }

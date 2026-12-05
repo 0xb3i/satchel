@@ -13,7 +13,7 @@ final class StatusItemController: NSObject {
 
     private var statusItem: NSStatusItem!
     private let popover = NSPopover()
-    private let dot = NSView()
+    private let dot = StatusDotView()
     private var subscriptions = Set<AnyCancellable>()
     /// 面板打开期间监听其他应用里的点击：无 Dock 图标的应用里，.transient 弹出框点外面不一定会关。
     private var outsideClickMonitor: Any?
@@ -47,17 +47,16 @@ final class StatusItemController: NSObject {
         button.action = #selector(buttonClicked)
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
 
+        // 状态点正好盖在标记缺口里的圆点上：标记本身就是状态灯。略大半点，盖住模板圆点的抗锯齿边。
+        let dotSide = SatchelGlyph.dotDiameter + 0.5
         dot.wantsLayer = true
-        dot.layer?.cornerRadius = 3.5
-        dot.layer?.borderWidth = 0.5
-        dot.layer?.borderColor = NSColor.black.withAlphaComponent(0.25).cgColor
         dot.translatesAutoresizingMaskIntoConstraints = false
         button.addSubview(dot)
         NSLayoutConstraint.activate([
-            dot.widthAnchor.constraint(equalToConstant: 7),
-            dot.heightAnchor.constraint(equalToConstant: 7),
-            dot.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -2),
-            dot.topAnchor.constraint(equalTo: button.topAnchor, constant: 3),
+            dot.widthAnchor.constraint(equalToConstant: dotSide),
+            dot.heightAnchor.constraint(equalToConstant: dotSide),
+            dot.centerXAnchor.constraint(equalTo: button.centerXAnchor, constant: SatchelGlyph.dotOffset.x),
+            dot.centerYAnchor.constraint(equalTo: button.centerYAnchor, constant: -SatchelGlyph.dotOffset.y),
         ])
 
         let panel = PanelView(
@@ -98,7 +97,7 @@ final class StatusItemController: NSObject {
 
     private func updateButton() {
         guard let button = statusItem.button else { return }
-        // 平时是和应用图标同造型的挎包；保持唤醒时换成咖啡杯，和 Amphetamine 一样一眼能看出电脑不会休眠。
+        // 平时是和应用图标同造型的缺口圆环；保持唤醒时换成咖啡杯，和 Amphetamine 一样一眼能看出电脑不会休眠。
         if keepAwake.isActive {
             let image = NSImage(systemSymbolName: "cup.and.saucer.fill", accessibilityDescription: "Satchel：保持唤醒中")
             image?.isTemplate = true
@@ -109,7 +108,7 @@ final class StatusItemController: NSObject {
 
         let light = store.overallLight
         dot.isHidden = light.nsColor == nil
-        dot.layer?.backgroundColor = light.nsColor?.cgColor
+        dot.color = light.nsColor
         button.toolTip = tooltip(for: light)
     }
 
@@ -194,5 +193,25 @@ extension StatusItemController: NSPopoverDelegate {
             anchorWindow.orderOut(nil)
             lastCloseDate = Date()
         }
+    }
+}
+
+/// 菜单栏上的彩色状态点。颜色在视图自己的外观里解析：菜单栏的明暗跟随墙纸，和应用外观不一定相同，
+/// 直接取 cgColor 会按应用外观选色；外观切换时 AppKit 会重新调用 updateLayer。
+private final class StatusDotView: NSView {
+    var color: NSColor? {
+        didSet { needsDisplay = true }
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        layer?.cornerRadius = bounds.width / 2
+        layer?.backgroundColor = color?.cgColor
+    }
+
+    override func layout() {
+        super.layout()
+        needsDisplay = true
     }
 }

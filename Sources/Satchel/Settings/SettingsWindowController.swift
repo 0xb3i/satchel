@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// 设置窗口：单例复用，工具栏图标分页（与系统设置类窗口一致），窗口标题随当前分页变化。
+/// 设置窗口：单例复用。标题栏透明、内容铺满整窗，分页导航由 SwiftUI 根视图里的胶囊负责，不用系统工具栏。
 /// 打开时把应用切到前台，否则无 Dock 图标的应用的窗口会落在其他窗口后面。
 @MainActor
 final class SettingsWindowController {
@@ -30,83 +30,85 @@ final class SettingsWindowController {
     }
 
     private func makeWindow() -> NSWindow {
-        let tabs = SettingsTabViewController()
-        tabs.tabStyle = .toolbar
-        // 不用交叉淡入、窗口也不做尺寸动画：AppKit 的内容视图贴着窗口底边，动画缩放窗口时旧页面会先上下滑一截再淡出，像多了一段动效。
-        tabs.transitionOptions = [.allowUserInteraction]
-        for tab in SettingsTab.allCases {
-            let page = makePage(for: tab)
-            page.title = tab.title
-            let item = NSTabViewItem(viewController: page)
-            item.label = tab.title
-            item.image = NSImage(systemSymbolName: tab.symbolName, accessibilityDescription: tab.title)
-            tabs.addTabViewItem(item)
-        }
+        let container = SettingsContainerController()
+        let hosting = NSHostingController(rootView: SettingsRootView(
+            preferences: preferences,
+            store: store,
+            trashHotKey: trashHotKey,
+            onHeightChange: { [weak container] in container?.contentHeightDidChange($0) }
+        ))
+        container.setContent(hosting)
 
-        // 直接按第一页的实际尺寸创建：从 0×0 撑开时，macOS 26 的开关滑块（玻璃材质）会停留在零尺寸，打开后只剩一条色块。
-        let initialSize = tabs.tabViewItems.first?.viewController?.view.fittingSize ?? NSSize(width: 520, height: 400)
+        // 按容器的初始尺寸创建，不从 0×0 撑开，首帧里的控件直接按正常尺寸布局。
         let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: initialSize),
-            styleMask: [.titled, .closable],
+            contentRect: NSRect(origin: .zero, size: container.view.frame.size),
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        window.contentViewController = tabs
-        window.toolbarStyle = .preference
-        // 与页面同一种羊皮纸灰，切换分页、窗口伸缩的瞬间也不会露出系统默认底色。
+        window.title = "Satchel 设置"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
+        // 与页面同一种羊皮纸灰，窗口伸缩的瞬间也不会露出系统默认底色。
         window.backgroundColor = Palette.parchment
         window.isReleasedWhenClosed = false
-        tabs.fitWindowToSelectedTab()
+        window.contentViewController = container
+        container.fitWindowToContent()
         window.center()
         return window
     }
-
-    private func makePage(for tab: SettingsTab) -> NSViewController {
-        switch tab {
-        case .general:
-            return hosting(GeneralSettingsView(preferences: preferences))
-        case .git:
-            return hosting(GitSettingsView(preferences: preferences, store: store))
-        case .shortcuts:
-            return hosting(ShortcutSettingsView(preferences: preferences, trashHotKey: trashHotKey))
-        }
-    }
-
-    /// 只上报 preferredContentSize，不加尺寸约束，窗口大小由分页控制器统一调整。
-    private func hosting<Page: View>(_ page: Page) -> NSViewController {
-        let controller = NSHostingController(rootView: page)
-        controller.sizingOptions = [.preferredContentSize]
-        return controller
-    }
 }
 
-/// 切换分页或页面内容高度变化时，保持窗口顶边不动、按当前页的高度伸缩窗口。
-private final class SettingsTabViewController: NSTabViewController {
-    override func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
-        super.tabView(tabView, didSelect: tabViewItem)
-        fitWindowToSelectedTab()
+/// 承载设置内容的容器：宽度交给用户横向拖动；高度始终等于内容的自然高度加上透明标题栏，
+/// 切换分页、出现错误提示或拖宽拖窄导致换行时，保持窗口顶边不动、按内容伸缩，并锁住纵向拖动。
+/// 不做尺寸动画：AppKit 的内容视图贴着窗口底边，动画缩放窗口时旧页面会先上下滑一截，像多了一段动效。
+private final class SettingsContainerController: NSViewController {
+    private var content: NSHostingController<SettingsRootView>?
+    /// SwiftUI 回报的内容自然高度（不含标题栏）。
+    private var contentHeight: CGFloat = 0
+
+    /// 先按一个接近常见分页的高度建窗口（不能从 0 撑开，见 makeWindow），SwiftUI 首次回报内容高度后再精确对齐。
+    /// 内容铺满整窗，不能用 sizeThatFits 量高度：无限高的提议会得到无限高。
+    override func loadView() {
+        view = NSView(frame: NSRect(x: 0, y: 0, width: SettingsRootView.idealWidth, height: 380))
     }
 
-    override func preferredContentSizeDidChange(for viewController: NSViewController) {
-        guard viewController === selectedPage else { return }
-        fitWindowToSelectedTab()
+    func setContent(_ content: NSHostingController<SettingsRootView>) {
+        self.content = content
+        // 托管视图默认把理想尺寸当成硬约束，窗口一被拖宽就弹回默认宽度；尺寸统一交给本容器管。
+        content.sizingOptions = []
+        (content.view as? NSHostingView<SettingsRootView>)?.sizingOptions = []
+        addChild(content)
+        content.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(content.view)
+        NSLayoutConstraint.activate([
+            content.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            content.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            content.view.topAnchor.constraint(equalTo: view.topAnchor),
+            content.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
     }
 
-    func fitWindowToSelectedTab() {
-        guard let window = view.window, let page = selectedPage else { return }
-        window.title = page.title ?? ""
-        var size = page.preferredContentSize
-        if size == .zero { size = page.view.fittingSize }
-        guard size.width > 0, size.height > 0 else { return }
+    /// 在下一轮主循环里改窗口尺寸：回报发生在 SwiftUI 更新或布局过程中，当场改会触发 AppKit 的约束更新死循环。
+    func contentHeightDidChange(_ height: CGFloat) {
+        let height = ceil(height)
+        guard height > 0, height != contentHeight else { return }
+        contentHeight = height
+        DispatchQueue.main.async { [weak self] in self?.fitWindowToContent() }
+    }
 
-        var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
+    func fitWindowToContent() {
+        guard let window = view.window, contentHeight > 0 else { return }
+        // 透明标题栏压在内容上方，内容的顶部留白从它下面算起，窗口内容区要多出这一截。
+        let titlebar = window.frame.height - window.contentLayoutRect.height
+        let height = contentHeight + titlebar
+        window.contentMinSize = NSSize(width: SettingsRootView.minWidth, height: height)
+        window.contentMaxSize = NSSize(width: 4000, height: height)
+        guard abs(view.bounds.height - height) > 0.5 else { return }
+
+        var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: NSSize(width: view.bounds.width, height: height)))
         frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
-        if frame.size == window.frame.size { return }
         window.setFrame(frame, display: true)
-    }
-
-    private var selectedPage: NSViewController? {
-        guard tabViewItems.indices.contains(selectedTabViewItemIndex) else { return nil }
-        return tabViewItems[selectedTabViewItemIndex].viewController
     }
 }

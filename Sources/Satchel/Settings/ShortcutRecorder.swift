@@ -90,7 +90,7 @@ struct ShortcutRecorder: View {
     }
 }
 
-/// 快捷键胶囊：白底细描边，对应 Apple 配置页的选项胶囊；录制中换成 2pt Focus Blue 描边和蓝字，表示正在等待按键。
+/// 快捷键胶囊：浅灰底、不描边；录制中换成浅蓝底蓝字，表示正在等待按键。
 private struct ShortcutChipStyle: ButtonStyle {
     let isRecording: Bool
 
@@ -110,13 +110,7 @@ private struct ShortcutChipStyle: ButtonStyle {
                 .foregroundStyle(isRecording ? Theme.accent : Theme.ink)
                 .padding(.horizontal, 14)
                 .frame(height: 28)
-                .background(Capsule().fill(Theme.card))
-                .overlay(
-                    Capsule().strokeBorder(
-                        isRecording ? Theme.accentFill : Theme.hairline,
-                        lineWidth: isRecording ? 2 : 1
-                    )
-                )
+                .background(Capsule().fill(isRecording ? Theme.accentWash : Theme.well))
                 .contentShape(Capsule())
                 .opacity(isEnabled ? 1 : 0.4)
                 .scaleEffect(configuration.isPressed ? Theme.pressedScale : 1)

@@ -2,11 +2,13 @@ import AppKit
 import ServiceManagement
 import SwiftUI
 
-/// 设置窗口的分页；顺序即工具栏顺序。
-enum SettingsTab: CaseIterable {
+/// 设置窗口的分页；顺序即分页胶囊的顺序。
+enum SettingsTab: CaseIterable, Identifiable {
     case general
     case git
     case shortcuts
+
+    var id: Self { self }
 
     var title: String {
         switch self {
@@ -15,12 +17,108 @@ enum SettingsTab: CaseIterable {
         case .shortcuts: return "快捷键"
         }
     }
+}
 
-    var symbolName: String {
-        switch self {
-        case .general: return "gearshape"
-        case .git: return "arrow.triangle.branch"
-        case .shortcuts: return "command"
+// MARK: - 窗口根视图
+
+/// 设置窗口的全部内容：透明标题栏下是“设置”标题与右侧的分页胶囊（Apple 子导航的写法），下面是当前分页。
+/// 宽度由用户横向拖动窗口决定、内容跟着重排；高度随当前分页，窗口由外层控制器跟着伸缩。
+struct SettingsRootView: View {
+    /// 默认宽度按 macOS 设置窗口的常规尺寸；最窄时标题与分页胶囊仍放得下一行。
+    static let idealWidth: CGFloat = 480
+    static let minWidth: CGFloat = 420
+
+    @ObservedObject var preferences: Preferences
+    @ObservedObject var store: RepoStore
+    @ObservedObject var trashHotKey: GlobalHotKey
+    /// 内容的自然高度变化时回报（切换分页、出现错误提示、宽度变化导致换行），窗口据此伸缩。
+    var onHeightChange: (CGFloat) -> Void = { _ in }
+
+    @State private var tab: SettingsTab = .general
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center) {
+                Text("设置")
+                    .font(Theme.displayFont)
+                    .foregroundStyle(Theme.ink)
+                Spacer()
+                SettingsTabPicker(selection: $tab)
+            }
+            .padding(.horizontal, 24)
+            // 安全区已让出透明标题栏（红绿灯那一条），这里只留一点呼吸空间。
+            .padding(.top, 12)
+
+            page
+        }
+        .frame(minWidth: Self.minWidth, idealWidth: Self.idealWidth, maxWidth: .infinity, alignment: .topLeading)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(GeometryReader { proxy in
+            Color.clear
+                .onAppear { onHeightChange(proxy.size.height) }
+                .onChange(of: proxy.size.height) { onHeightChange($0) }
+        })
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Theme.parchment)
+    }
+
+    @ViewBuilder
+    private var page: some View {
+        switch tab {
+        case .general: GeneralSettingsView(preferences: preferences)
+        case .git: GitSettingsView(preferences: preferences, store: store)
+        case .shortcuts: ShortcutSettingsView(preferences: preferences, trashHotKey: trashHotKey)
+        }
+    }
+}
+
+/// 分页胶囊：浅灰胶囊槽里排三个分页，选中的一格是浮起的白片。⌘1–⌘3 直接切换。
+/// 切换不加任何动画：白片直接跳到新分页，页面内容直接替换。
+private struct SettingsTabPicker: View {
+    @Binding var selection: SettingsTab
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(SettingsTab.allCases.enumerated()), id: \.element) { index, tab in
+                Segment(
+                    title: tab.title,
+                    isSelected: selection == tab
+                ) {
+                    selection = tab
+                }
+                .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
+            }
+        }
+        .padding(3)
+        .background(Capsule().fill(Theme.chip))
+    }
+
+    private struct Segment: View {
+        let title: String
+        let isSelected: Bool
+        let action: () -> Void
+
+        @State private var isHovered = false
+
+        var body: some View {
+            Button(action: action) {
+                Text(title)
+                    .font(Theme.calloutFont)
+                    .foregroundStyle(isSelected || isHovered ? Theme.ink : Theme.inkSecondary)
+                    .padding(.horizontal, 16)
+                    .frame(height: 26)
+                    .background {
+                        if isSelected {
+                            Capsule()
+                                .fill(Theme.segment)
+                                .shadow(color: .black.opacity(0.08), radius: 2, x: 0, y: 1)
+                        }
+                    }
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.pressable)
+            .onHover { isHovered = $0 }
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
         }
     }
 }
@@ -119,7 +217,7 @@ struct GitSettingsView: View {
                         .foregroundStyle(Theme.inkSecondary)
                     Spacer()
                     Button("添加文件夹…", action: addFolder)
-                        .buttonStyle(PillButtonStyle(kind: .outlined))
+                        .buttonStyle(PillButtonStyle(kind: .neutral))
                 }
             }
 
@@ -229,25 +327,23 @@ struct ShortcutSettingsView: View {
 
 // MARK: - 共用组件
 
-/// 统一的设置页：羊皮纸灰底，固定宽度、高度随内容，分组之间只用留白隔开。
+/// 统一的设置页：分组之间只用留白隔开；宽度与底色由窗口根视图决定。
 private struct SettingsPage<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) { content }
             .padding(.horizontal, 24)
-            .padding(.top, 20)
-            .padding(.bottom, 24)
-            .frame(width: 520, alignment: .topLeading)
-            .fixedSize(horizontal: false, vertical: true)
-            .background(Theme.parchment)
-            .toggleStyle(.switch)
+            .padding(.top, 24)
+            .padding(.bottom, 28)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .toggleStyle(CapsuleSwitchStyle())
             .pickerStyle(.menu)
             .tint(Theme.accent)
     }
 }
 
-/// 一组设置：组标题 + 白色卡片（18pt 圆角、1pt 细描边、无阴影，对应 Apple 商店页的 utility card）+ 可选的组脚注。
+/// 一组设置：灰色组标题 + 浮起的白色卡片（不描边，只有一层极淡投影）+ 可选的组脚注。
 private struct SettingsGroup<Content: View, Footer: View>: View {
     let title: String
     let content: Content
@@ -263,7 +359,7 @@ private struct SettingsGroup<Content: View, Footer: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Theme.ink)
+                .foregroundStyle(Theme.inkSecondary)
                 .padding(.leading, 4)
 
             VStack(spacing: 0) { content }
@@ -271,10 +367,7 @@ private struct SettingsGroup<Content: View, Footer: View>: View {
                 .background(
                     RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
                         .fill(Theme.card)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-                        .strokeBorder(Theme.hairline, lineWidth: 1)
+                        .raisedShadow()
                 )
 
             if !(footer is EmptyView) {
