@@ -19,7 +19,7 @@
     <text x="62" y="170" font-size="104" font-weight="700" letter-spacing="-3" fill="#1D1D1F">Satchel</text>
     <text x="66" y="232" font-size="38" font-weight="600" fill="#1D1D1F">零碎小需求，装进菜单栏。</text>
     <text x="66" y="274" font-size="22" fill="#6E6E73">不用再为每件小事装一个 App</text>
-    <text x="66" y="330" font-size="20" fill="#3A3A3C">Git 同步状态<tspan fill="#C7C7CC" dx="14">/</tspan><tspan dx="14">⌥T 清空废纸篓</tspan><tspan fill="#C7C7CC" dx="14">/</tspan><tspan dx="14">⌥S 关闭显示器</tspan><tspan fill="#C7C7CC" dx="14">/</tspan><tspan dx="14">保持唤醒</tspan></text>
+    <text x="66" y="330" font-size="20" fill="#3A3A3C">Git 同步状态<tspan fill="#C7C7CC" dx="14">/</tspan><tspan dx="14">⌥T 清空废纸篓</tspan><tspan fill="#C7C7CC" dx="14">/</tspan><tspan dx="14">⌥W 关闭显示器</tspan><tspan fill="#C7C7CC" dx="14">/</tspan><tspan dx="14">保持唤醒</tspan></text>
   </g>
 
   <g id="menubar" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif">
