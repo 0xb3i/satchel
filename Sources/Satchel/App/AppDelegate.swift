@@ -9,7 +9,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var trashHotKey = GlobalHotKey(id: "emptyTrash", defaultShortcut: .defaultEmptyTrash) { [weak self] in
         self?.trashEmptier.empty()
     }
-    private lazy var settings = SettingsWindowController(preferences: preferences, store: repoStore, trashHotKey: trashHotKey)
+    private lazy var displaySleeper = DisplaySleeper()
+    private lazy var displaySleepHotKey = GlobalHotKey(id: "sleepDisplays", defaultShortcut: .defaultSleepDisplays) { [weak self] in
+        self?.displaySleeper.sleepDisplays()
+    }
+    private lazy var settings = SettingsWindowController(
+        preferences: preferences,
+        store: repoStore,
+        trashHotKey: trashHotKey,
+        displaySleepHotKey: displaySleepHotKey
+    )
     private lazy var statusItem = StatusItemController(
         store: repoStore,
         keepAwake: keepAwake,
@@ -20,9 +29,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = buildMainMenu()
-        trashHotKey.activate()
-        if trashHotKey.isEnabled && !trashHotKey.isRegistered {
-            NSLog("Satchel: \(trashHotKey.shortcut.displayString) 注册失败，可能已被其他应用占用")
+        for hotKey in [trashHotKey, displaySleepHotKey] {
+            hotKey.activate()
+            if hotKey.isEnabled && !hotKey.isRegistered {
+                NSLog("Satchel: \(hotKey.shortcut.displayString) 注册失败，可能已被其他应用占用")
+            }
         }
         statusItem.install()
         repoStore.start()

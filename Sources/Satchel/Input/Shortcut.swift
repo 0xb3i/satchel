@@ -8,6 +8,7 @@ struct Shortcut: Codable, Equatable {
     var key: String
 
     static let defaultEmptyTrash = Shortcut(keyCode: kVK_ANSI_T, modifiers: optionKey, key: "T")
+    static let defaultSleepDisplays = Shortcut(keyCode: kVK_ANSI_S, modifiers: optionKey, key: "S")
 
     var displayString: String {
         var text = ""

@@ -8,12 +8,14 @@ final class SettingsWindowController {
     private let preferences: Preferences
     private let store: RepoStore
     private let trashHotKey: GlobalHotKey
+    private let displaySleepHotKey: GlobalHotKey
     private var window: NSWindow?
 
-    init(preferences: Preferences, store: RepoStore, trashHotKey: GlobalHotKey) {
+    init(preferences: Preferences, store: RepoStore, trashHotKey: GlobalHotKey, displaySleepHotKey: GlobalHotKey) {
         self.preferences = preferences
         self.store = store
         self.trashHotKey = trashHotKey
+        self.displaySleepHotKey = displaySleepHotKey
     }
 
     func show() {
@@ -35,6 +37,7 @@ final class SettingsWindowController {
             preferences: preferences,
             store: store,
             trashHotKey: trashHotKey,
+            displaySleepHotKey: displaySleepHotKey,
             onHeightChange: { [weak container] in container?.contentHeightDidChange($0) }
         ))
         container.setContent(hosting)

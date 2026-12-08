@@ -31,6 +31,7 @@ struct SettingsRootView: View {
     @ObservedObject var preferences: Preferences
     @ObservedObject var store: RepoStore
     @ObservedObject var trashHotKey: GlobalHotKey
+    @ObservedObject var displaySleepHotKey: GlobalHotKey
     /// 内容的自然高度变化时回报（切换分页、出现错误提示、宽度变化导致换行），窗口据此伸缩。
     var onHeightChange: (CGFloat) -> Void = { _ in }
 
@@ -67,7 +68,11 @@ struct SettingsRootView: View {
         switch tab {
         case .general: GeneralSettingsView(preferences: preferences)
         case .git: GitSettingsView(preferences: preferences, store: store)
-        case .shortcuts: ShortcutSettingsView(preferences: preferences, trashHotKey: trashHotKey)
+        case .shortcuts: ShortcutSettingsView(
+            preferences: preferences,
+            trashHotKey: trashHotKey,
+            displaySleepHotKey: displaySleepHotKey
+        )
         }
     }
 }
@@ -298,6 +303,7 @@ private struct PathRow<Trailing: View>: View {
 struct ShortcutSettingsView: View {
     @ObservedObject var preferences: Preferences
     @ObservedObject var trashHotKey: GlobalHotKey
+    @ObservedObject var displaySleepHotKey: GlobalHotKey
 
     var body: some View {
         SettingsPage {
@@ -320,6 +326,21 @@ struct ShortcutSettingsView: View {
                     subtitle: "关闭时按下快捷键立即清空，项目会被永久删除。",
                     isOn: $preferences.confirmEmptyTrash
                 )
+            }
+
+            SettingsGroup("显示器") {
+                ToggleRow(
+                    "用快捷键关闭显示器",
+                    info: "在任何应用里按下快捷键，松开后所有显示器立即熄灭，与触发角的“使显示器进入睡眠”相同。只关屏幕，电脑不睡眠，下载、编译等后台任务照常运行。",
+                    isOn: $displaySleepHotKey.isEnabled
+                )
+                RowDivider()
+                SettingsRow {
+                    SettingLabel("快捷键")
+                } control: {
+                    ShortcutRecorder(hotKey: displaySleepHotKey)
+                }
+                .disabled(!displaySleepHotKey.isEnabled)
             }
         }
     }
