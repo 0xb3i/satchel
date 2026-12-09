@@ -73,8 +73,15 @@ final class RepoStore: ObservableObject {
     func rescan() async {
         let roots = preferences.scanFolders.map { URL(fileURLWithPath: $0) }
         let hidden = Set(preferences.hiddenRepos)
+        let onlyOwn = preferences.onlyOwnRepos
+        let configuredOwners = preferences.ownRepoOwners
         let urls = await Task.detached(priority: .utility) {
-            RepoScanner.scan(roots: roots).filter { !hidden.contains($0.path) }
+            let owners = onlyOwn ? RepoOwnership.effectiveOwners(configured: configuredOwners) : []
+            return RepoScanner.scan(roots: roots).filter { url in
+                guard !hidden.contains(url.path) else { return false }
+                guard !onlyOwn else { return RepoOwnership.isOwnedRepository(url, owners: owners) }
+                return true
+            }
         }.value
 
         let existing = Dictionary(uniqueKeysWithValues: repos.map { ($0.id, $0) })

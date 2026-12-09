@@ -15,6 +15,8 @@ final class Preferences: ObservableObject {
     private enum Key {
         static let scanFolders = "scanFolders"
         static let hiddenRepos = "hiddenRepos"
+        static let onlyOwnRepos = "onlyOwnRepos"
+        static let ownRepoOwners = "ownRepoOwners"
         static let autoFetchMinutes = "autoFetchMinutes"
         static let confirmEmptyTrash = "confirmEmptyTrash"
         static let awakeAllowsDisplaySleep = "awakeAllowsDisplaySleep"
@@ -25,6 +27,8 @@ final class Preferences: ObservableObject {
         defaults.register(defaults: [
             Key.scanFolders: FileManager.default.fileExists(atPath: projects) ? [projects] : [],
             Key.hiddenRepos: [String](),
+            Key.onlyOwnRepos: true,
+            Key.ownRepoOwners: "",
             Key.autoFetchMinutes: 15,
             Key.confirmEmptyTrash: false,
             Key.awakeAllowsDisplaySleep: false,
@@ -41,6 +45,18 @@ final class Preferences: ObservableObject {
     var hiddenRepos: [String] {
         get { defaults.stringArray(forKey: Key.hiddenRepos) ?? [] }
         set { objectWillChange.send(); defaults.set(newValue, forKey: Key.hiddenRepos) }
+    }
+
+    /// 是否只纳入自己账号管理的仓库（自动忽略他人远端克隆下来的外部仓库）。
+    var onlyOwnRepos: Bool {
+        get { defaults.bool(forKey: Key.onlyOwnRepos) }
+        set { objectWillChange.send(); defaults.set(newValue, forKey: Key.onlyOwnRepos) }
+    }
+
+    /// 手动指定的归属账号列表（逗号分隔）；留空时自动从本机 Git / GitHub CLI 识别。
+    var ownRepoOwners: String {
+        get { defaults.string(forKey: Key.ownRepoOwners) ?? "" }
+        set { objectWillChange.send(); defaults.set(newValue, forKey: Key.ownRepoOwners) }
     }
 
     var autoFetchMinutes: Int {

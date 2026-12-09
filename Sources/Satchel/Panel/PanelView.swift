@@ -27,6 +27,7 @@ struct PanelView: View {
 
     private static let width: CGFloat = 360
     fileprivate static let rowHeight: CGFloat = 34
+    fileprivate static let archiveRowHeight: CGFloat = 28
     fileprivate static let sectionHeaderHeight: CGFloat = 28
     private static let rowSpacing: CGFloat = 2
     private static let maxListHeight: CGFloat = (rowHeight + rowSpacing) * 10
@@ -38,14 +39,16 @@ struct PanelView: View {
         VStack(spacing: 0) {
             hero(groups)
             if !groups.all.isEmpty {
-                // 头部与列表之间只补 4：加上分组标题自带的上方空隙，与头部两行的间距一致，大标题、细分、分组标题三行等距。
                 repoList(groups)
                     .padding(.horizontal, 8)
-                    .padding(.top, 4)
+                    .padding(.top, 2)
                     .padding(.bottom, 10)
+                Theme.divider
+                    .frame(height: 0.5)
+                    .padding(.horizontal, 16)
             }
             controlTiles
-                .padding(.top, groups.all.isEmpty ? 12 : 0)
+                .padding(.top, groups.all.isEmpty ? 4 : 0)
         }
         .frame(width: Self.width)
         // 铺不透明底色：弹出框默认是半透明材质，身后窗口的颜色会透上来，面板底色和文字对比随背景忽深忽浅。
@@ -57,12 +60,11 @@ struct PanelView: View {
 
     // MARK: - 状态头图
 
-    /// 头部与列表同一块底色，不铺色块：大标题与一行细分直接写在面板上，层级只靠字号和留白；
-    /// 批量操作胶囊放在细分那一行的右端（浅蓝底的主操作加灰片底的次操作，都不描边），头部只占两行。
+    /// 头部与列表、底部控制磁贴共用 16pt 左右锚线：大标题、细分摘要、左对齐批量操作胶囊自上而下整齐展开。
     private func hero(_ groups: RepoGroups) -> some View {
-        // 两行之间留 10：细分那一行的胶囊较高，间距再小，胶囊就顶到右上角的图标按钮。
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 12) {
+        let actions = heroActions(groups)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 10) {
                 Text(headline(groups))
                     .font(Theme.displayFont)
                     .foregroundStyle(Theme.ink)
@@ -71,28 +73,16 @@ struct PanelView: View {
                 Spacer(minLength: 0)
                 utilityButtons
             }
-            // 细分与批量操作放得下就同一行（细分在左、胶囊靠右）；放不下时细分独占一行、胶囊靠右排到下一行，
-            // 不把细分挤成从词中间断开的两行。
-            let actions = heroActions(groups)
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: 12) {
-                    taglineText(groups).fixedSize()
-                    Spacer(minLength: 0)
-                    actionPills(actions)
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    taglineText(groups).fixedSize(horizontal: false, vertical: true)
-                    if !actions.isEmpty {
-                        HStack {
-                            Spacer(minLength: 0)
-                            actionPills(actions)
-                        }
-                    }
-                }
+            taglineText(groups)
+                .padding(.top, 4)
+            if !actions.isEmpty {
+                actionPills(actions)
+                    .padding(.top, 12)
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 18)
+        .padding(.horizontal, 16)
+        .padding(.top, 16)
+        .padding(.bottom, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -101,6 +91,7 @@ struct PanelView: View {
             .font(Theme.calloutFont)
             .foregroundStyle(Theme.inkSecondary)
             .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func actionPills(_ actions: [HeroAction]) -> some View {
@@ -135,7 +126,10 @@ struct PanelView: View {
             }
             IconButton(symbol: "gearshape", size: 14, help: "设置…", action: actions.openSettings)
                 .keyboardShortcut(",", modifiers: .command)
-            IconButton(symbol: "power", size: 13, help: "退出 Satchel", action: actions.quit)
+            Theme.divider
+                .frame(width: 1, height: 13)
+                .padding(.horizontal, 4)
+            IconButton(symbol: "power", size: 13, muted: true, destructive: true, help: "退出 Satchel", action: actions.quit)
                 .keyboardShortcut("q", modifiers: .command)
         }
     }
@@ -166,12 +160,15 @@ struct PanelView: View {
             return status.ahead > 0 || status.canPublish || !status.otherUnpushed.isEmpty
         }.count
         let abnormal = groups.attention.filter { $0.error != nil || ($0.status?.upstreamGone ?? false) }.count
-        let changed = groups.active.filter(\.canCommit).count
+        // 仅统计归入「有改动」分组的仓库，避免落后且有改动的仓库被重复计数，与下方分组标题口径严格一致。
+        let onlyChanged = groups.changed.count
         var parts: [String] = []
         if behind > 0 { parts.append("\(behind) 个落后") }
         if ahead > 0 { parts.append("\(ahead) 个待推送") }
         if abnormal > 0 { parts.append("\(abnormal) 个异常") }
-        if changed > 0 { parts.append("\(changed) 个有改动") }
+        if onlyChanged > 0 {
+            parts.append(groups.attention.isEmpty ? "\(onlyChanged) 个有改动" : "\(onlyChanged) 个仅有改动")
+        }
         return parts.joined(separator: "，")
     }
 
@@ -229,24 +226,29 @@ struct PanelView: View {
                     SectionHeader(title: "有改动", count: groups.changed.count)
                     ForEach(groups.changed) { repoRow($0) }
                 }
-                // 已同步与无远端各自一个折叠行、各自展开，展开的仓库只属于它上面那一行。不加动画：避免弹出框缩放抖动。
-                if !groups.synced.isEmpty {
-                    ArchiveFoldRow(title: "已同步", count: groups.synced.count, isExpanded: showsSynced) {
-                        showsSynced.toggle()
-                        hover.reset()
+                // 已同步与无远端收拢成紧凑折叠组；不加动画，避免弹出框缩放抖动。
+                if !groups.synced.isEmpty || !groups.noRemote.isEmpty {
+                    VStack(spacing: Self.rowSpacing) {
+                        if !groups.synced.isEmpty {
+                            ArchiveFoldRow(title: "已同步", count: groups.synced.count, isExpanded: showsSynced) {
+                                showsSynced.toggle()
+                                hover.reset()
+                            }
+                            if showsSynced {
+                                ForEach(groups.synced) { repoRow($0, isDimmed: true) }
+                            }
+                        }
+                        if !groups.noRemote.isEmpty {
+                            ArchiveFoldRow(title: "无远端", count: groups.noRemote.count, isExpanded: showsNoRemote) {
+                                showsNoRemote.toggle()
+                                hover.reset()
+                            }
+                            if showsNoRemote {
+                                ForEach(groups.noRemote) { repoRow($0, isDimmed: true) }
+                            }
+                        }
                     }
-                    if showsSynced {
-                        ForEach(groups.synced) { repoRow($0, isDimmed: true) }
-                    }
-                }
-                if !groups.noRemote.isEmpty {
-                    ArchiveFoldRow(title: "无远端", count: groups.noRemote.count, isExpanded: showsNoRemote) {
-                        showsNoRemote.toggle()
-                        hover.reset()
-                    }
-                    if showsNoRemote {
-                        ForEach(groups.noRemote) { repoRow($0, isDimmed: true) }
-                    }
+                    .padding(.top, groups.active.isEmpty ? 0 : 6)
                 }
             }
         }
@@ -277,18 +279,20 @@ struct PanelView: View {
         )
     }
 
-    /// 列表内容的高度：分组标题、各行（含展开的提交说明栏）、折叠行，加上行间距。
+    /// 列表内容的高度：分组标题、各行（含展开的提交说明栏）、紧凑折叠行，加上行间距。
     private func estimatedListHeight(_ groups: RepoGroups) -> CGFloat {
         var heights: [CGFloat] = []
         for group in [groups.attention, groups.changed] where !group.isEmpty {
             heights.append(Self.sectionHeaderHeight)
             heights += group.map(rowHeight)
         }
+        let hasArchive = !groups.synced.isEmpty || !groups.noRemote.isEmpty
+        let archiveTopGap: CGFloat = (hasArchive && !groups.active.isEmpty) ? 6 : 0
         for (group, isExpanded) in [(groups.synced, showsSynced), (groups.noRemote, showsNoRemote)] where !group.isEmpty {
-            heights.append(Self.rowHeight)
+            heights.append(Self.archiveRowHeight)
             if isExpanded { heights += group.map(rowHeight) }
         }
-        return heights.reduce(0, +) + Self.rowSpacing * CGFloat(max(heights.count - 1, 0))
+        return heights.reduce(0, +) + Self.rowSpacing * CGFloat(max(heights.count - 1, 0)) + archiveTopGap
     }
 
     private func rowHeight(_ repo: Repo) -> CGFloat {
@@ -312,15 +316,26 @@ struct PanelView: View {
                 TileAccessoryButton(symbol: "timer", isOn: keepAwake.isActive, help: "选择保持唤醒多久", action: showDurationMenu)
             }
 
-            ControlTile(symbol: "trash", title: "清空废纸篓", isOn: false, action: actions.emptyTrash) {
-                Text(trashHotKey.isEnabled ? trashHotKey.shortcut.displayString : "快捷键已关闭")
+            ControlTile(
+                symbol: "trash",
+                title: "清空废纸篓",
+                isOn: false,
+                isWarning: trashHotKey.isEnabled && !trashHotKey.isRegistered,
+                action: actions.emptyTrash
+            ) {
+                Text(trashTileSubtitle)
             } accessory: {
                 EmptyView()
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 4)
-        .padding(.bottom, 12)
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 16)
+    }
+
+    private var trashTileSubtitle: String {
+        guard trashHotKey.isEnabled else { return "快捷键已关闭" }
+        return trashHotKey.isRegistered ? trashHotKey.shortcut.displayString : "快捷键被占用"
     }
 
     /// 在鼠标处弹出原生菜单选择时长，外观与系统菜单一致。
@@ -451,7 +466,7 @@ private struct RepoRow: View {
 
                 trailing
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 8)
             .frame(height: PanelView.rowHeight)
             .background(HoverBackground(isHovered: isHovered))
             .contentShape(Rectangle())
@@ -459,8 +474,8 @@ private struct RepoRow: View {
 
             if isEditingCommit {
                 customCommitBar
-                    .padding(.leading, 40)
-                    .padding(.trailing, 10)
+                    .padding(.leading, 38)
+                    .padding(.trailing, 8)
                     .padding(.top, 2)
                     .padding(.bottom, 6)
             }
@@ -717,8 +732,8 @@ private struct ArchiveFoldRow: View {
                     .padding(.leading, -6)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 10)
-            .frame(height: PanelView.rowHeight)
+            .padding(.horizontal, 8)
+            .frame(height: PanelView.archiveRowHeight)
             .background(HoverBackground(isHovered: isHovered))
             .contentShape(Rectangle())
         }
@@ -773,6 +788,8 @@ private struct IconButton: View {
     let symbol: String
     let size: CGFloat
     var emphasized = false
+    var muted = false
+    var destructive = false
     let help: String
     let action: () -> Void
 
@@ -785,7 +802,7 @@ private struct IconButton: View {
                 .font(.system(size: size, weight: .medium))
                 .frame(width: 24, height: 24)
                 .foregroundStyle(foreground)
-                .background(Circle().fill(isHovered ? Theme.chip : Color.clear))
+                .background(Circle().fill(hoverFill))
                 .contentShape(Circle())
         }
         .buttonStyle(.pressable)
@@ -794,8 +811,17 @@ private struct IconButton: View {
         .help(help)
     }
 
+    private var hoverFill: Color {
+        guard isHovered else { return .clear }
+        if destructive { return Theme.alert.opacity(0.1) }
+        if emphasized { return Theme.accentWash }
+        return Theme.chip
+    }
+
     private var foreground: Color {
+        if destructive && isHovered { return Theme.alert }
         if emphasized { return Theme.accent }
+        if muted { return isHovered ? Theme.ink : Theme.inkTertiary }
         return isHovered ? Theme.ink : Theme.inkSecondary
     }
 }
@@ -817,18 +843,19 @@ private struct SectionHeader: View {
 
     var body: some View {
         CountLabel(title: title, count: count)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 8)
             .padding(.bottom, 3)
             .frame(maxWidth: .infinity, minHeight: PanelView.sectionHeaderHeight, alignment: .bottomLeading)
     }
 }
 
-/// 控制磁贴：浅灰片、不描边、无投影，图标用次要灰、不加圆底。
-/// 关闭时整块都是中性灰，强调色只留给开启态：开启后换成浅蓝底，图标与状态文字变蓝。
+/// 控制磁贴：浅灰片、0.5pt 发丝边框、无投影，高度收紧为 74pt 并对齐 16pt 主锚线。
+/// 关闭时整块都是中性灰，强调色只留给开启态：开启后换成浅蓝底与浅蓝细边，图标与状态文字变蓝。
 private struct ControlTile<Detail: View, Accessory: View>: View {
     let symbol: String
     let title: String
     let isOn: Bool
+    var isWarning = false
     let action: () -> Void
     @ViewBuilder var detail: Detail
     @ViewBuilder var accessory: Accessory
@@ -842,23 +869,25 @@ private struct ControlTile<Detail: View, Accessory: View>: View {
                 Image(systemName: symbol)
                     .font(.system(size: 16, weight: .regular))
                     .foregroundStyle(isOn ? Theme.accent : Theme.inkSecondary)
-                    .frame(height: 22, alignment: .leading)
-                Spacer(minLength: 10)
+                    .frame(height: 20, alignment: .leading)
+                Spacer(minLength: 8)
                 Text(title)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Theme.ink)
                 detail
                     .font(Theme.captionFont)
                     .monospacedDigit()
-                    .foregroundStyle(isOn ? Theme.accent : Theme.inkSecondary)
+                    .foregroundStyle(detailColor)
                     .lineLimit(1)
                     .padding(.top, 2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
-            .frame(height: 84)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 11)
+            .frame(height: 74)
             .background(shape.fill(isOn ? Theme.accentWash : Theme.plate))
             .overlay(shape.fill(isHovered ? Theme.hover : Color.clear))
+            .flatCardBorder(radius: Theme.Radius.card, color: isOn ? Theme.accentBorder : Theme.hairline)
             .contentShape(shape)
         }
         .buttonStyle(.pressable)
@@ -867,9 +896,15 @@ private struct ControlTile<Detail: View, Accessory: View>: View {
         .accessibilityLabel(title)
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
+
+    private var detailColor: Color {
+        if isOn { return Theme.accent }
+        if isWarning { return Theme.alertSoft }
+        return Theme.inkSecondary
+    }
 }
 
-/// 磁贴右上角的小圆按钮：平时次要灰，打开时随磁贴变蓝。
+/// 磁贴右上角的小圆按钮：常驻轻量圆形底托，一眼区分「点卡片开关」与「点角标选时长」。
 private struct TileAccessoryButton: View {
     let symbol: String
     let isOn: Bool
@@ -881,10 +916,16 @@ private struct TileAccessoryButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 12, weight: .regular))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(isOn ? Theme.accent : (isHovered ? Theme.ink : Theme.inkSecondary))
-                .frame(width: 26, height: 26)
-                .background(Circle().fill(isHovered ? Theme.chip : Color.clear))
+                .frame(width: 24, height: 24)
+                .background(
+                    Circle().fill(
+                        isOn
+                            ? Theme.accentWash.opacity(isHovered ? 1.5 : 1.0)
+                            : Theme.chip.opacity(isHovered ? 1.4 : 0.85)
+                    )
+                )
                 .contentShape(Circle())
         }
         .buttonStyle(.pressable)

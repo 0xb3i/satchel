@@ -193,3 +193,86 @@ final class GitErrorTests: XCTestCase {
         }
     }
 }
+
+final class RepoOwnershipTests: XCTestCase {
+    func testExtractsOwnerFromCommonRemoteURLs() {
+        XCTAssertEqual(RepoOwnership.extractOwner(fromRemoteURL: "https://github.com/alice/demo.git"), "alice")
+        XCTAssertEqual(RepoOwnership.extractOwner(fromRemoteURL: "https://github.com/Alice/demo"), "Alice")
+        XCTAssertEqual(RepoOwnership.extractOwner(fromRemoteURL: "git@github.com:alice/demo.git"), "alice")
+        XCTAssertEqual(RepoOwnership.extractOwner(fromRemoteURL: "ssh://git@gitlab.example.com:2222/team-a/sub/repo.git"), "team-a")
+        XCTAssertNil(RepoOwnership.extractOwner(fromRemoteURL: "/tmp/bare/demo.git"))
+        XCTAssertNil(RepoOwnership.extractOwner(fromRemoteURL: "file:///tmp/bare/demo.git"))
+    }
+
+    func testExtractsGitHubNoreplyUsername() {
+        XCTAssertEqual(
+            RepoOwnership.extractGitHubUsername(fromNoreplyEmail: "123456+alice@users.noreply.github.com"),
+            "alice"
+        )
+        XCTAssertEqual(
+            RepoOwnership.extractGitHubUsername(fromNoreplyEmail: "bob@users.noreply.github.com"),
+            "bob"
+        )
+        XCTAssertNil(RepoOwnership.extractGitHubUsername(fromNoreplyEmail: "alice@example.com"))
+    }
+
+    func testDetectsLocalOwnersFromGitConfigAndGHHosts() throws {
+        let fakeHome = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: fakeHome) }
+        try FileManager.default.createDirectory(at: fakeHome.appendingPathComponent(".config/gh"), withIntermediateDirectories: true)
+
+        try """
+        [user]
+            name = Display Name
+            email = 9999+myhandle@users.noreply.github.com
+        """.write(to: fakeHome.appendingPathComponent(".gitconfig"), atomically: true, encoding: .utf8)
+
+        try """
+        github.com:
+            user: gh-extra
+            git_protocol: https
+        """.write(to: fakeHome.appendingPathComponent(".config/gh/hosts.yml"), atomically: true, encoding: .utf8)
+
+        let detected = RepoOwnership.detectLocalOwners(homeDirectory: fakeHome)
+        XCTAssertEqual(detected, ["myhandle", "gh-extra"])
+    }
+
+    func testFiltersExternalReposWhileKeepingOwnForksLocalAndNoRemote() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        func makeRepo(_ name: String, config: String) throws -> URL {
+            let dir = root.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: dir.appendingPathComponent(".git"), withIntermediateDirectories: true)
+            try config.write(to: dir.appendingPathComponent(".git/config"), atomically: true, encoding: .utf8)
+            return dir
+        }
+
+        let own = try makeRepo("own", config: """
+        [remote "origin"]
+            url = https://github.com/Alice/own.git
+        """)
+        let external = try makeRepo("external", config: """
+        [remote "origin"]
+            url = https://github.com/other/project.git
+        """)
+        let fork = try makeRepo("fork", config: """
+        [remote "upstream"]
+            url = https://github.com/other/upstream.git
+        [remote "origin"]
+            url = git@github.com:alice/fork.git
+        """)
+        let noRemote = try makeRepo("no-remote", config: "[core]\n\trepositoryformatversion = 0\n")
+        let localBare = try makeRepo("local-bare", config: """
+        [remote "origin"]
+            url = /tmp/local-bare.git
+        """)
+
+        let owners: Set<String> = ["alice"]
+        XCTAssertTrue(RepoOwnership.isOwnedRepository(own, owners: owners))
+        XCTAssertFalse(RepoOwnership.isOwnedRepository(external, owners: owners))
+        XCTAssertTrue(RepoOwnership.isOwnedRepository(fork, owners: owners))
+        XCTAssertTrue(RepoOwnership.isOwnedRepository(noRemote, owners: owners))
+        XCTAssertTrue(RepoOwnership.isOwnedRepository(localBare, owners: owners))
+    }
+}

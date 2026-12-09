@@ -209,20 +209,56 @@ struct GitSettingsView: View {
                             Image(systemName: "minus.circle.fill")
                                 .font(.system(size: 15))
                                 .foregroundStyle(Theme.inkTertiary)
+                                .frame(width: 24, height: 24)
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.pressable)
                         .help("移除")
                         .accessibilityLabel("移除")
                     }
                 }
+            } headerAccessory: {
+                Button(action: addFolder) {
+                    HStack(spacing: 3) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("添加文件夹")
+                    }
+                }
+                .buttonStyle(GroupActionButtonStyle())
+                .padding(.trailing, -6)
             } footer: {
-                HStack(spacing: 12) {
-                    Text("查找这些文件夹下 \(RepoScanner.maxDepth) 层以内的仓库，当前共 \(store.repos.count) 个。")
-                        .font(Theme.captionFont)
-                        .foregroundStyle(Theme.inkSecondary)
-                    Spacer()
-                    Button("添加文件夹…", action: addFolder)
-                        .buttonStyle(PillButtonStyle(kind: .neutral))
+                Text("扫描 \(RepoScanner.maxDepth) 层以内子目录，当前共 \(store.repos.count) 个仓库。")
+                    .font(Theme.captionFont)
+                    .foregroundStyle(Theme.inkSecondary)
+            }
+
+            SettingsGroup("仓库归属") {
+                ToggleRow(
+                    "仅跟踪我的仓库",
+                    info: "自动忽略从他人仓库克隆的外部项目（按远端归属账号判断）；没有远端的本地仓库仍会保留。",
+                    isOn: $preferences.onlyOwnRepos
+                )
+                if preferences.onlyOwnRepos {
+                    RowDivider()
+                    SettingsRow {
+                        SettingLabel(
+                            "归属账号",
+                            info: "留空时自动从本机 Git 配置与 GitHub CLI 识别；多个账号或组织用逗号分隔。"
+                        )
+                    } control: {
+                        TextField(detectedOwnersPlaceholder, text: $preferences.ownRepoOwners)
+                            .textFieldStyle(.plain)
+                            .font(Theme.calloutFont)
+                            .foregroundStyle(Theme.ink)
+                            .padding(.horizontal, 10)
+                            .frame(width: 170, height: 28)
+                            .background(
+                                RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
+                                    .fill(Theme.well)
+                            )
+                            .flatCardBorder(radius: Theme.Radius.small)
+                    }
                 }
             }
 
@@ -233,13 +269,13 @@ struct GitSettingsView: View {
                         info: "定期在后台运行 git fetch，让“落后”状态及时亮灯。只更新远端跟踪分支，不改动工作区和本地分支。"
                     )
                 } control: {
-                    Picker("后台获取远端更新", selection: $preferences.autoFetchMinutes) {
-                        ForEach(Preferences.autoFetchChoices, id: \.self) { minutes in
-                            Text(minutes == 0 ? "关闭" : "每 \(minutes) 分钟").tag(minutes)
-                        }
+                    InlineMenuPicker(
+                        title: preferences.autoFetchMinutes == 0 ? "关闭" : "每 \(preferences.autoFetchMinutes) 分钟",
+                        choices: Preferences.autoFetchChoices,
+                        selection: $preferences.autoFetchMinutes
+                    ) { minutes in
+                        minutes == 0 ? "关闭" : "每 \(minutes) 分钟"
                     }
-                    .labelsHidden()
-                    .fixedSize()
                 }
             }
 
@@ -259,6 +295,11 @@ struct GitSettingsView: View {
         }
     }
 
+    private var detectedOwnersPlaceholder: String {
+        let detected = RepoOwnership.detectLocalOwners()
+        return detected.isEmpty ? "如 yourname, org" : "自动：\(detected.joined(separator: ", "))"
+    }
+
     private func addFolder() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
@@ -272,11 +313,20 @@ struct GitSettingsView: View {
     }
 }
 
-/// 一行路径：图标 + 用 ~ 缩写的路径 + 右侧操作。
+/// 一行路径：图标 + 末级文件夹名与 ~ 缩写完整路径 + 右侧操作，留足右侧间距。
 private struct PathRow<Trailing: View>: View {
     let path: String
     let symbol: String
     @ViewBuilder var trailing: Trailing
+
+    private var folderName: String {
+        let name = (path as NSString).lastPathComponent
+        return name.isEmpty ? path : name
+    }
+
+    private var abbreviatedPath: String {
+        (path as NSString).abbreviatingWithTildeInPath
+    }
 
     var body: some View {
         SettingsRow {
@@ -285,11 +335,18 @@ private struct PathRow<Trailing: View>: View {
                     .font(.system(size: 14))
                     .foregroundStyle(Theme.inkSecondary)
                     .frame(width: 20)
-                Text((path as NSString).abbreviatingWithTildeInPath)
-                    .font(Theme.bodyFont)
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(folderName)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Text(abbreviatedPath)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.inkTertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
             }
         } control: {
             trailing
@@ -314,12 +371,8 @@ struct ShortcutSettingsView: View {
                     isOn: $trashHotKey.isEnabled
                 )
                 RowDivider()
-                SettingsRow {
-                    SettingLabel("快捷键")
-                } control: {
-                    ShortcutRecorder(hotKey: trashHotKey)
-                }
-                .disabled(!trashHotKey.isEnabled)
+                ShortcutRecorder(hotKey: trashHotKey)
+                    .disabled(!trashHotKey.isEnabled)
                 RowDivider()
                 ToggleRow(
                     "清空前确认",
@@ -335,12 +388,8 @@ struct ShortcutSettingsView: View {
                     isOn: $displaySleepHotKey.isEnabled
                 )
                 RowDivider()
-                SettingsRow {
-                    SettingLabel("快捷键")
-                } control: {
-                    ShortcutRecorder(hotKey: displaySleepHotKey)
-                }
-                .disabled(!displaySleepHotKey.isEnabled)
+                ShortcutRecorder(hotKey: displaySleepHotKey)
+                    .disabled(!displaySleepHotKey.isEnabled)
             }
         }
     }
@@ -364,46 +413,172 @@ private struct SettingsPage<Content: View>: View {
     }
 }
 
-/// 一组设置：灰色组标题 + 浮起的白色卡片（不描边，只有一层极淡投影）+ 可选的组脚注。
-private struct SettingsGroup<Content: View, Footer: View>: View {
+/// 一组设置：灰色组标题（与卡片左缘严格对齐）+ 可选右侧动作 + 12pt 扁平发丝边框卡片 + 可选组脚注。
+private struct SettingsGroup<Content: View, HeaderAccessory: View, Footer: View>: View {
     let title: String
     let content: Content
+    let headerAccessory: HeaderAccessory
     let footer: Footer
 
-    init(_ title: String, @ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer) {
+    init(
+        _ title: String,
+        @ViewBuilder content: () -> Content,
+        @ViewBuilder headerAccessory: () -> HeaderAccessory,
+        @ViewBuilder footer: () -> Footer
+    ) {
         self.title = title
         self.content = content()
+        self.headerAccessory = headerAccessory()
         self.footer = footer()
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Theme.inkSecondary)
-                .padding(.leading, 4)
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .center, spacing: 8) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Theme.inkSecondary)
+                Spacer(minLength: 0)
+                if !(headerAccessory is EmptyView) {
+                    headerAccessory
+                }
+            }
 
             VStack(spacing: 0) { content }
                 .frame(maxWidth: .infinity)
                 .background(
                     RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
                         .fill(Theme.card)
-                        .raisedShadow()
                 )
+                .flatCardBorder(radius: Theme.Radius.card)
 
             if !(footer is EmptyView) {
                 footer
-                    .padding(.horizontal, 4)
-                    .padding(.top, 2)
+                    .padding(.top, 1)
             }
         }
     }
 }
 
-extension SettingsGroup where Footer == EmptyView {
+extension SettingsGroup where HeaderAccessory == EmptyView, Footer == EmptyView {
     init(_ title: String, @ViewBuilder content: () -> Content) {
-        self.init(title, content: content, footer: { EmptyView() })
+        self.init(title, content: content, headerAccessory: { EmptyView() }, footer: { EmptyView() })
     }
+}
+
+extension SettingsGroup where HeaderAccessory == EmptyView {
+    init(_ title: String, @ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer) {
+        self.init(title, content: content, headerAccessory: { EmptyView() }, footer: footer)
+    }
+}
+
+/// 分组标题右侧的轻量动作按钮（如「+ 添加文件夹」）。
+private struct GroupActionButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        GroupActionLabel(configuration: configuration)
+    }
+
+    private struct GroupActionLabel: View {
+        let configuration: ButtonStyleConfiguration
+        @State private var isHovered = false
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(Theme.accent)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isHovered ? Theme.accentWash : Color.clear)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .onHover { isHovered = $0 }
+                .scaleEffect(configuration.isPressed ? Theme.pressedScale : 1)
+                .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+        }
+    }
+}
+
+/// 同心 8pt 圆角自定义下拉选择器：与快捷键录入槽统一表面与边框语言，点击弹出原生 NSMenu。
+/// 不用 SwiftUI Menu(.borderlessButton)：macOS 会强行覆盖背景并把图标移到文字左侧。
+private struct InlineMenuPicker<Value: Hashable>: View {
+    let title: String
+    let choices: [Value]
+    @Binding var selection: Value
+    let label: (Value) -> String
+
+    @State private var isHovered = false
+    @State private var anchorView: NSView?
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous) }
+
+    var body: some View {
+        Button(action: showMenu) {
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(Theme.ink)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(Theme.inkSecondary)
+            }
+            .padding(.leading, 12)
+            .padding(.trailing, 10)
+            .frame(height: 28)
+            .background(shape.fill(Theme.well))
+            .overlay(
+                shape.strokeBorder(
+                    isHovered ? Theme.inkTertiary.opacity(0.6) : Theme.hairline,
+                    lineWidth: 0.5
+                )
+            )
+            .contentShape(shape)
+        }
+        .buttonStyle(.pressable)
+        .background(MenuAnchorBridge(anchorView: $anchorView))
+        .fixedSize()
+        .onHover { isHovered = $0 }
+    }
+
+    private func showMenu() {
+        let menu = NSMenu()
+        for value in choices {
+            let item = PickerMenuItem(title: label(value)) { selection = value }
+            item.state = value == selection ? .on : .off
+            menu.addItem(item)
+        }
+        if let anchorView {
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchorView.bounds.height + 4), in: anchorView)
+        } else {
+            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        }
+    }
+}
+
+private struct MenuAnchorBridge: NSViewRepresentable {
+    @Binding var anchorView: NSView?
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async { anchorView = view }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+private final class PickerMenuItem: NSMenuItem {
+    private let handler: () -> Void
+
+    init(title: String, handler: @escaping () -> Void) {
+        self.handler = handler
+        super.init(title: title, action: #selector(run), keyEquivalent: "")
+        target = self
+    }
+
+    required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    @objc private func run() { handler() }
 }
 
 /// 卡片里的一行：左侧标题，右侧控件；最小高度 44pt。
@@ -412,7 +587,7 @@ private struct SettingsRow<Label: View, Control: View>: View {
     @ViewBuilder var control: Control
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             label
                 .frame(maxWidth: .infinity, alignment: .leading)
             control
@@ -449,12 +624,12 @@ private struct ToggleRow: View {
     }
 }
 
-/// 卡片内行与行之间的细线，左侧与文字对齐留出 16pt。
+/// 卡片内行与行之间的细线，左右对称缩进 16pt。
 private struct RowDivider: View {
     var body: some View {
-        Theme.hairline
-            .frame(height: 1)
-            .padding(.leading, 16)
+        Theme.divider
+            .frame(height: 0.5)
+            .padding(.horizontal, 16)
     }
 }
 
@@ -491,7 +666,7 @@ private struct SettingLabel: View {
             if let error {
                 Text(error)
                     .font(Theme.captionFont)
-                    .foregroundStyle(Theme.alert)
+                    .foregroundStyle(Theme.alertSoft)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
